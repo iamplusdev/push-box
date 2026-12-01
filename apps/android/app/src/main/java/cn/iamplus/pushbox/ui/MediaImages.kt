@@ -26,12 +26,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -654,11 +656,20 @@ fun MediaGrid(msgId: String, count: Int, mediaStatus: String? = null,
             }
         }
     }
+    var showAll by remember { mutableStateOf(false) }
     if (count > GRID_MAX) {
-        Text(stringResource(R.string.image_grid_more, count - GRID_MAX),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = GUTTER))
+        // 这句以前是死文本：想直接看第 10 张只能从第 1 张一路翻过去
+        TextButton(onClick = { showAll = true },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+            modifier = Modifier.padding(top = GUTTER).heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.image_grid_more, count - GRID_MAX),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    if (showAll) {
+        ImageViewer(msgId, count, GRID_MAX, mediaStatus, slotStatus,
+            onDismiss = { showAll = false })
     }
 }
 
