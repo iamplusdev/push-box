@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -147,6 +148,9 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.MoreVert
@@ -280,32 +284,39 @@ internal fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onLon
         Box {
             Avatar(row.displayName, row.avatarPath, row.senderId)
             // §7.3 会话级"锁屏隐藏"：微信不在列表上标这个，但本机既然存了就得让用户看得见，
-            // 否则下次找不到开关的是同一个人
+            // 否则下次找不到开关的是同一个人。字辈在 40dp 头像底下会把名字挤花，改成一枚小锁角标
             if (row.lockPrivate) {
-                Text(stringResource(R.string.conv_private_flag),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 1.dp))
+                val spoken = stringResource(R.string.conv_private_flag)
+                Box(Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp)
+                    .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                    .padding(3.dp)
+                    .semantics { contentDescription = spoken }) {
+                    Icon(Icons.Filled.Lock, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(9.dp))
+                }
             }
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(row.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-                    modifier = Modifier.weight(1f, fill = false))
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                // 置顶/静音原来是跟在名字后面的" · 置顶 · 静音"文本，名字一长就被挤到换行；
+                // 换成两枚小图标常驻行尾，读屏仍按原文案念
                 if (row.pinned) {
-                    Text(" · ", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(stringResource(R.string.conv_pinned_flag),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.PushPin, contentDescription =
+                    stringResource(R.string.conv_pinned_flag),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp))
                 }
                 if (row.muted) {
-                    Text(" · ", style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(stringResource(R.string.conv_muted_flag),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.NotificationsOff, contentDescription =
+                    stringResource(R.string.conv_muted_flag),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp))
                 }
             }
             Text(row.lastSummary.orEmpty(), style = MaterialTheme.typography.bodyMedium,

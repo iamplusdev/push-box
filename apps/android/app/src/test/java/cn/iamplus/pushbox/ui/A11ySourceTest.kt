@@ -77,6 +77,18 @@ class A11ySourceTest {
         assertFalse("深色未读红又调回了低对比度", theme.contains("unreadBadge = Color(0xFFFF4D4F)"))
     }
 
+    @Test
+    fun rowFlagsAreCornerIconsNotTrailingText() {
+        val row = functionBody("ConversationRowView")
+        assertTrue("置顶不再画图标", row.contains("Icons.Filled.PushPin"))
+        assertTrue("静音不再画图标", row.contains("Icons.Filled.NotificationsOff"))
+        assertFalse("置顶/静音又退回成拼在名字后面的「 · 置顶」文本",
+            row.contains("\" · \""))
+        assertFalse("锁屏隐藏又画回 40dp 头像底下的文字", row.contains("Alignment.BottomCenter"))
+        // 名字要吃掉剩余宽度再省略；用 weight(1f, fill = false) 行尾图标就会被长名字挤掉
+        assertTrue("名字没有占满行宽", row.contains("modifier = Modifier.weight(1f)"))
+    }
+
     private fun functionBody(name: String): String {
         for (src in uiSources()) {
             val match = Regex("""(?:private|internal) fun $name\(""").find(src) ?: continue
