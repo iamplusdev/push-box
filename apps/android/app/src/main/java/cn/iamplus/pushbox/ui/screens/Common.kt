@@ -246,12 +246,59 @@ internal fun NotifyPermissionRow() {
     }
 }
 
+/**
+ * 空态：图标 + 主文案 + 一行说明，可选一个动作。
+ * 会话列表、会话详情、频道列表共用同一套间距与颜色，不再一处贴顶、一处 48dp、一处 0.3 透明度。
+ */
 @Composable
-internal fun LoadingState(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+internal fun EmptyState(icon: ImageVector, title: String, hint: String,
+    modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+    Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(64.dp))
+        Spacer(Modifier.height(16.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(hint, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (action != null) {
+            Spacer(Modifier.height(16.dp))
+            action()
+        }
+    }
+}
+
+/** 页内加载：居中转圈，可选一行说明。只占一块高度，放进滚动列也不会索要整屏。 */
+@Composable
+internal fun LoadingState(modifier: Modifier = Modifier, label: String? = null) {
+    Column(modifier.fillMaxWidth().padding(vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
         CircularProgressIndicator(
             modifier = Modifier.size(24.dp), strokeWidth = 2.dp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (label != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(label, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** 就近错误：红字挂在触发它的卡片里，可选"重试"，不再漂到页面底部等用户去找。 */
+@Composable
+internal fun InlineError(message: String, modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null) {
+    Row(modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(message, Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error)
+        if (onRetry != null) {
+            TextButton(onClick = onRetry) { Text(stringResource(R.string.channels_refresh)) }
+        }
     }
 }
 

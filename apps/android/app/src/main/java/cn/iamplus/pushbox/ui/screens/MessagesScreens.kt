@@ -214,22 +214,13 @@ internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow
         if (conversations == null) {
             LoadingState()
         } else if (conversations.isEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Default.Hub, contentDescription = null,
-                    modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(16.dp))
-                Text(stringResource(R.string.empty_conversations),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(8.dp))
-                Text(stringResource(R.string.empty_conversations_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center)
-                Spacer(Modifier.height(16.dp))
-                OutlinedButton(onClick = { onNavigateToChannels?.invoke() }) {
-                    Text(stringResource(R.string.empty_create_first_channel))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                EmptyState(Icons.Default.Hub,
+                    stringResource(R.string.empty_conversations),
+                    stringResource(R.string.empty_conversations_hint)) {
+                    OutlinedButton(onClick = { onNavigateToChannels?.invoke() }) {
+                        Text(stringResource(R.string.empty_create_first_channel))
+                    }
                 }
             }
         } else {
@@ -603,40 +594,15 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
             if (rowsState == null) {
                 LoadingState()
             } else if (rows.isEmpty()) {
-                // P0-3：插画 + 文案的空状态
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 48.dp, start = 32.dp, end = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // 简单的对话气泡图标（使用 Material Icons）
-                    Icon(
-                        Icons.Default.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                        modifier = Modifier.size(64.dp)
-                    )
-                    
-                    Spacer(Modifier.height(16.dp))
-                    
-                    Text(
+                // 空态与列表/频道用同一个组件：居中、同一套图标大小与间距；
+                // 副标题跟着"为什么空"走——这里已经是一条打开着的会话，
+                // 再劝人"选择一个会话开始聊天"就是句错话
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    EmptyState(Icons.Default.ChatBubbleOutline,
                         stringResource(if (query != null) R.string.conv_search_none
                             else R.string.empty_messages),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center
-                    )
-                    
-                    Spacer(Modifier.height(8.dp))
-                    
-                    // 副标题必须跟着"为什么空"走：这里已经是一条打开着的会话，
-                    // 再劝人"选择一个会话开始聊天"就是句错话
-                    Text(
                         stringResource(if (query != null) R.string.conv_search_none_hint
-                            else R.string.empty_messages_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
+                            else R.string.empty_messages_hint))
                 }
             } else {
                 Box(Modifier.fillMaxSize()) {

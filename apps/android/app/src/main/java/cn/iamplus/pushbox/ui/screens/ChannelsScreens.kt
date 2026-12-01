@@ -219,9 +219,15 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                 }
             }) {
             val list = channels
+            // 弹层开着时错误在弹层里就近显示，列表这一块只管页面自己的拉取与动作
+            val err = error.takeIf { !addOpen }
             when {
-                list == null -> Text(stringResource(R.string.channel_loading))
-                list.isEmpty() -> Text(stringResource(R.string.channel_none))
+                // 拉取失败就别再转圈了：错误就地给出重试，用户不用去别处找
+                list == null && err != null -> InlineError(err) { vm.retry(identity) }
+                list == null -> LoadingState(label = stringResource(R.string.channel_loading))
+                list.isEmpty() -> EmptyState(Icons.Filled.Hub,
+                    stringResource(R.string.channel_none_title),
+                    stringResource(R.string.channel_none_hint))
                 else -> list.forEachIndexed { index, ch ->
                     ChannelListRow(ch, busy = busy, secret = secrets[ch.channelNo],
                         onRotate = { vm.rotate(identity, ch.channelNo) },
@@ -240,12 +246,13 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                     }
                 }
             }
+            // 列表已有内容时，动作（重置/归档/退出接入）的错误挂在列表下面，别甩到页面底部去
+            if (list != null && err != null) InlineError(err) { vm.retry(identity) }
         }
 
-        // 弹层开着时错误与进度在弹层里就近显示；页面这一行留给列表上的动作（重置/归档/退出接入）
+        // 弹层开着时错误与进度在弹层里就近显示；这一行只留页面上动作的进度与结果
         if (!addOpen) {
             if (busy) Text(stringResource(R.string.channel_working))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (joinDone) Text(doneTip, color = MaterialTheme.colorScheme.primary)
         }
 

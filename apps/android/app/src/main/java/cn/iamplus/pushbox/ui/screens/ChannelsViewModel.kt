@@ -86,6 +86,12 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch { refresh(identity) }
     }
 
+    /** 错误行里的重试：先把旧的失败提示收掉，回到"加载中"，别让一句话挂在屏上等下一次失败。 */
+    fun retry(identity: Identity) {
+        _error.value = null
+        reload(identity)
+    }
+
     private suspend fun refresh(identity: Identity) {
         request { PushBoxApi(identity.baseUrl, app.http).channelListPage(identity) }
             .onSuccess { page ->

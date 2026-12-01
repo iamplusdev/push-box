@@ -76,7 +76,8 @@
     <string name="channel_secret_missing">本机没有这份密钥：服务端只存哈希，明文只在创建/重置那一次出现。要可用密钥只能「重置密钥」，旧密钥即刻作废。</string>
     <string name="channel_flag_muted">静默</string>
     <string name="channel_loading">加载频道中…</string>
-    <string name="channel_none">还没有频道，点右上角「+」新建，或用频道号+密钥加入</string>
+    <string name="channel_none_title">还没有频道</string>
+    <string name="channel_none_hint">点顶栏「+」新建，或用频道号 + 密钥加入</string>
     <string name="channel_unnamed">未命名频道</string>
     <string name="channel_rotate">重置密钥</string>
     <string name="channel_max_level">提醒强度上限</string>
