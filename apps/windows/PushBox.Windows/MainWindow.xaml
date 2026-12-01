@@ -172,22 +172,20 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <!-- 最左侧：菜单栏（设置按钮 + 连接状态） -->
+            <!-- 最左侧：菜单栏（连接状态 + 设置 + 版本） -->
             <Border Grid.Column="0" Background="{DynamicResource Bg.Elevated}"
                     BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0">
                 <DockPanel>
-                    <!-- 底部：设置按钮 -->
-                    <Border DockPanel.Dock="Bottom" Height="48" Padding="0,8"
+                    <!-- 底部：版本号。原来这里只有一颗孤零零的齿轮，齿轮上移之后空出来的位置放版本，
+                         一眼看得出跑的是哪一版 -->
+                    <Border DockPanel.Dock="Bottom" Padding="6,10"
                             BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0">
-                        <Button x:Name="SettingsButton" Content="&#xE713;"
-                                Style="{DynamicResource Button.Icon}"
-                                Width="36" Height="36"
-                                FontSize="{x:Static controls:MarkdownStyle.H2Size}"
-                                AutomationProperties.Name="设置"
-                                ToolTip="设置（Alt+S）" Click="OnOpenSettings" />
+                        <TextBlock x:Name="RailVersion" Style="{DynamicResource Text.Label}"
+                                   TextAlignment="Center" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource Fg.Secondary}" />
                     </Border>
-                    <!-- 顶部：连接状态指示。正文只有两字（"在线/离线/异常"），原因挂在整块的悬停提示上——
-                         挂在 10px 那颗点上等于没有，鼠标很难正好停在上面 -->
+                    <!-- 顶部：连接状态 + 设置齿轮。齿轮原本贴底，和状态灯隔了半屏；
+                         现在跟着状态区走，中间那段空白收掉 -->
                     <StackPanel x:Name="StatusArea" DockPanel.Dock="Top" VerticalAlignment="Top"
                                 HorizontalAlignment="Center" Margin="0,16,0,0">
                         <!-- 没有 SyncEngine 时不显示状态点（测试用例的 idle 态） -->
@@ -198,6 +196,12 @@
                                    Margin="0,4,0,0" TextAlignment="Center"
                                    Foreground="{DynamicResource Fg.Secondary}"
                                    TextWrapping="Wrap" />
+                        <Button x:Name="SettingsButton" Content="&#xE713;"
+                                Style="{DynamicResource Button.Icon}"
+                                Width="36" Height="36" Margin="0,14,0,0"
+                                FontSize="{x:Static controls:MarkdownStyle.H2Size}"
+                                AutomationProperties.Name="设置"
+                                ToolTip="设置（Alt+S）" Click="OnOpenSettings" />
                     </StackPanel>
                 </DockPanel>
             </Border>

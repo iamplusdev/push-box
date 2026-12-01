@@ -18,6 +18,7 @@ using PushBox.Windows.Logging;
 using PushBox.Windows.Media;
 using PushBox.Windows.Sync;
 using PushBox.Windows.Themes;
+using PushBox.Windows.Update;
 
 namespace PushBox.Windows.Views;
 
@@ -114,6 +115,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         TitleBarTheme.Follow(this);
+        RailVersion.Text = "v" + UpdateClient.CurrentVersion();
         ApplyGeometry(restore);
         _model = new MainModel(db, identities, reporter, search, deletions, new FulltextService(db, identities));
         Prompt = AskForText;
