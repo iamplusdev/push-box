@@ -549,7 +549,8 @@ internal fun ChannelGovernanceDialog(channel: PushBoxApi.ChannelInfo,
                     style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("info", "warning", "error").forEach { lvl ->
-                        ChoiceChip(lvl, selected = maxLevel == lvl) { maxLevel = lvl }
+                        ChoiceChip(stringResource(levelLabel(lvl)),
+                            selected = maxLevel == lvl) { maxLevel = lvl }
                     }
                 }
                 NumberField(stringResource(R.string.channel_g_max_images), maxImages) { maxImages = it }
@@ -700,6 +701,14 @@ internal fun ChannelSendersDialog(identity: Identity, channel: PushBoxApi.Channe
         })
 }
 
+/** 服务端级别是 info/warning/error，界面一律说人话；列表行和治理弹窗共用这一套。 */
+@StringRes
+internal fun levelLabel(level: String): Int = when (level) {
+    "warning" -> R.string.level_warning
+    "error" -> R.string.level_error
+    else -> R.string.level_info
+}
+
 internal fun humanBytes(bytes: Long): String = when {
     bytes >= 1L shl 30 -> "%.1f GB".format(bytes / 1073741824.0)
     bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576.0)
@@ -767,7 +776,9 @@ internal fun ChannelListRow(channel: PushBoxApi.ChannelInfo, busy: Boolean, secr
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f, fill = false))
-                Text(" · ${channel.maxLevel}", style = MaterialTheme.typography.bodyMedium,
+                Text(" · " + stringResource(R.string.channel_level_prefix,
+                    stringResource(levelLabel(channel.maxLevel))),
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

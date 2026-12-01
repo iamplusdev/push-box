@@ -102,4 +102,13 @@ class ChannelsLogicTest {
         assertEquals(10_000_001L, changedLong("10000001", 10_000_000L))
         assertNull(changedLong("nope", 10_000_000L))
     }
+
+    @Test
+    fun messageLevelsSpeakChinese() {
+        assertEquals(cn.iamplus.pushbox.R.string.level_info, levelLabel("info"))
+        assertEquals(cn.iamplus.pushbox.R.string.level_warning, levelLabel("warning"))
+        assertEquals(cn.iamplus.pushbox.R.string.level_error, levelLabel("error"))
+        // 服务端将来加新级别时回落到"全部"，而不是把英文原样漏到界面上
+        assertEquals(cn.iamplus.pushbox.R.string.level_info, levelLabel("debug"))
+    }
 }

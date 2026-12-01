@@ -81,6 +81,10 @@
     <string name="channel_unnamed">未命名频道</string>
     <string name="channel_rotate">重置密钥</string>
     <string name="channel_max_level">提醒强度上限</string>
+    <string name="channel_level_prefix">提醒：%1$s</string>
+    <string name="level_info">全部</string>
+    <string name="level_warning">重要</string>
+    <string name="level_error">仅错误</string>
     <string name="channel_archive">归档</string>
     <string name="channel_archive_title">归档此频道？</string>
     <string name="channel_archive_desc">归档后该频道停止接收新消息（第三方投递会收到 403），历史消息保留。此操作不可撤销。</string>
