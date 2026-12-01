@@ -387,6 +387,37 @@ public class PbStore {
   }
 
   /**
+   * 7 天显示窗口滚到顶后的向上补历史：seq 小于游标的最近一页，按 seq 倒序取。
+   * 与 {@link #listMessagesAfter} 的两点不同都是刻意的：只回未删除的行（补进屏上的旧消息，
+   * 不是补拉那套"让别的端也删掉"的语义），并且频道/发送者两个条件直接进 SQL——
+   * 一个频道攒上几千条后，把别的会话的历史也拖回来再在 Java 里筛，等于每翻一页都多读几倍行。
+   * 调用方多要一条来判断"再往上还有没有"。
+   */
+  public List<Row> listMessagesBefore(String groupId, long beforeSeq, String channelNo,
+      String senderId, int limit, java.util.Collection<String> scope) {
+    StringBuilder sql = new StringBuilder("""
+        SELECT m.seq, m.msg_id, m.channel_no, m.group_id, m.sender_id, m.msg_type, m.title, m.body,
+               m.summary, m.link_url, m.level, m.media_status, m.created_at, m.deleted_at,
+               s.display_name AS sender_name, """ + AVATAR_SQL + """
+        FROM messages m
+        LEFT JOIN senders s ON s.channel_no = m.channel_no AND s.sender_id = m.sender_id
+        WHERE m.group_id = ? AND m.seq < ? AND m.deleted_at IS NULL""");
+    List<Object> params = new ArrayList<>(List.of(groupId, beforeSeq));
+    if (channelNo != null && !channelNo.isBlank()) {
+      sql.append(" AND m.channel_no = ?");
+      params.add(channelNo.trim());
+    }
+    if (senderId != null && !senderId.isBlank()) {
+      sql.append(" AND m.sender_id = ?");
+      params.add(senderId.trim());
+    }
+    appendScope(sql, params, scope);
+    sql.append(" ORDER BY m.seq DESC LIMIT ?");
+    params.add(limit);
+    return Db.selectListBySql(sql.toString(), params.toArray());
+  }
+
+  /**
    * §5.2 D19 服务端全文搜索：ngram 分词命中 (title, summary, body)。
    * 只回 seq/msg_id 这些定位用的列，正文由 service 层裁成片段后再决定给不给客户端。
    */

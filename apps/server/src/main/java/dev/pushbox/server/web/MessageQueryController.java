@@ -72,10 +72,45 @@ public class MessageQueryController {
     return guard.seal(auth.device(), page);
   }
 
+  /**
+   * 7 天显示窗口滚到顶后向上补历史（§5.2）。取 seq 小于游标的最近一页，回给客户端时按时间正序，
+   * 与 after_seq 那一页同一形状——客户端把这一页贴到屏上已有的最旧一条之前即可，不必自己倒序。
+   *
+   * <p>与增量补拉的两点不同都是刻意的：只回未删除的行（这里要的是"能画出来的旧消息"，
+   * 不是"让别的端也删掉"的 tombstone 语义）；channel_no 与 sender_id 直接进 SQL 收窄，
+   * 一条会话往上翻时不该把同频道别人的历史也拖回来。
+   */
+  @GetMapping("/messages/before")
+  public Map<String, Object> before(HttpServletRequest http,
+      @RequestParam(name = "before_seq", defaultValue = "0") long beforeSeq,
+      @RequestParam(name = "channel_no", required = false) String channelNo,
+      @RequestParam(name = "sender_id", required = false) String senderId,
+      @RequestParam(name = "limit", defaultValue = "100") int limit) {
+    if (beforeSeq <= 0) {
+      throw ApiException.invalidParam("before_seq 必填（当前屏上最早一条的 seq）");
+    }
+    DeviceGuard.Authenticated auth = guard.require(http, null);
+    java.util.Set<String> scope = channels.readScope(auth.device());
+    int cap = clampLimit(limit);
+    // 多取一条只为判断"再往上还有没有"：少要一条会让最后一页永远显示 has_more=true，
+    // 客户端到了真正的开头还要再空敲一次服务端才知道到头了
+    List<Row> rows = store.listMessagesBefore(auth.groupId(), beforeSeq, blankToNull(channelNo),
+        blankToNull(senderId), cap + 1, scope);
+    boolean hasMore = rows.size() > cap;
+    int take = Math.min(rows.size(), cap);
+    List<HistoryPage.HistoryItem> items = new ArrayList<>(take);
+    for (int i = 0; i < take; i++) {
+      items.add(assembler.toItem(rows.get(i)));
+    }
+    // 取的时候倒序（为了要"离游标最近"的一页），回给客户端要正序
+    java.util.Collections.reverse(items);
+    HistoryPage page = new HistoryPage(items, List.of(), store.latestSeq(), hasMore);
+    return guard.seal(auth.device(), page);
+  }
+
   /** §5.3：帧里带 truncated:true 时，客户端按 id 从这里取未截断的全文。 */
   @GetMapping("/messages/{msgId}")
-  public Map<String, Object> fulltext(@PathVariable String msgId, HttpServletRequest http) {
-    DeviceGuard.Authenticated auth = guard.require(http, null);
+  public Map<String, Object> fulltext(@PathVariable String msgId, HttpServletRequest http) {    DeviceGuard.Authenticated auth = guard.require(http, null);
     Row row = store.findMessageWithSender(msgId);
     if (row == null || row.getLong("deleted_at") != null
         || !auth.groupId().equals(row.getString("group_id"))) {
@@ -165,5 +200,9 @@ public class MessageQueryController {
 
   private static int clampLimit(int limit) {
     return Math.min(Math.max(limit, 1), MAX_LIMIT);
+  }
+
+  private static String blankToNull(String value) {
+    return value == null || value.isBlank() ? null : value.trim();
   }
 }
