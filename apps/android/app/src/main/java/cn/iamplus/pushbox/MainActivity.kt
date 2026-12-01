@@ -606,7 +606,7 @@ private fun MainShell(identity: Identity,
             PushBoxTopBar(
                 title = {
                     Text(stringResource(page.title),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
@@ -617,15 +617,16 @@ private fun MainShell(identity: Identity,
                     }
                 })
         } else {
+            // 顶栏写当前页名：品牌名只在「关于」里出现，不然切到哪一页都像是没点动
             PushBoxTopBar(title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.app_name),
-                        color = MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(10.dp))
-                    // 顶栏读的是 SyncEngine 镜像进来的真实状态，不再写死"连接中"
-                    Text(connLabel, style = MaterialTheme.typography.labelSmall, color = connColor)
-                }
+                Text(stringResource(PAGE_TITLES[tab]),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }, actions = {
+                // 顶栏读的是 SyncEngine 镜像进来的真实状态，不再写死"连接中"
+                Text(connLabel, style = MaterialTheme.typography.labelSmall, color = connColor,
+                    modifier = Modifier.padding(horizontal = 8.dp))
                 if (tab == 1) {
                     IconButton(onClick = { channelSheet = true }) {
                         Icon(Icons.Filled.Add,
@@ -671,6 +672,10 @@ private fun MainShell(identity: Identity,
 
 /** 底栏的一格：文字 + 图标，选中态只换色，不给它加 Material3 那块绿色的胶囊底。 */
 private data class BottomTab(val label: String, val icon: ImageVector)
+
+/** 顶栏的页面名，与底栏一一对应：切到哪一栏，标题就是那一栏的名字。 */
+private val PAGE_TITLES = intArrayOf(
+    R.string.tab_messages, R.string.tab_channels, R.string.tab_settings)
 
 /** 底栏：内容高 56dp 起（Material3 NavigationBar 连内边距要 80dp），底色 #F7F7F7，顶部一条分割线。 */
 @Composable

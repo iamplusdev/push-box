@@ -553,6 +553,7 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                     Spacer(Modifier.width(8.dp))
                     Text(conversation.displayName, maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface)
                 }
             },

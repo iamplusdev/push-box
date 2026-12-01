@@ -216,7 +216,7 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
     Scaffold(topBar = {
         PushBoxTopBar(centerTitle = true, title = {
             Text(stringResource(R.string.enroll_title),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface)
         })
     }) { inset ->
