@@ -285,7 +285,10 @@ internal fun ConversationMenu(row: ConversationRow, onDismiss: () -> Unit,
             title = { Text(stringResource(R.string.clear_dialog_title)) },
             text = { Text(stringResource(R.string.clear_dialog_body)) },
             confirmButton = {
-                TextButton(onClick = { confirmClear = false; onClear(); onDismiss() }) {
+                TextButton(onClick = { confirmClear = false; onClear(); onDismiss() },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )) {
                     Text(stringResource(R.string.confirm_ok))
                 }
             },
@@ -335,7 +338,8 @@ internal fun ConversationMenu(row: ConversationRow, onDismiss: () -> Unit,
                 }
                 MenuOption(stringResource(R.string.conv_action_rename), onRename)
                 MenuOption(stringResource(R.string.conv_action_set_avatar), onSetAvatar)
-                MenuOption(stringResource(R.string.conv_action_clear), { confirmClear = true })
+                MenuOption(stringResource(R.string.conv_action_clear),
+                    danger = true, onClick = { confirmClear = true })
             }
         },
         confirmButton = {
@@ -346,7 +350,8 @@ internal fun ConversationMenu(row: ConversationRow, onDismiss: () -> Unit,
 @Composable
 internal fun MenuOption(label: String, onClick: () -> Unit, checked: Boolean = false,
     danger: Boolean = false) {
-    TextButton(modifier = Modifier.fillMaxWidth(), onClick = onClick,
+    // 面板里每一项都按 48dp 高走：TextButton 自带下限只有 40dp，手指容易点偏
+    TextButton(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = onClick,
         colors = ButtonDefaults.textButtonColors(
             contentColor = if (danger) MaterialTheme.colorScheme.error
             else MaterialTheme.colorScheme.onSurface)) {
@@ -747,7 +752,7 @@ internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete
                     label = stringResource(R.string.message_action_raw_json),
                     onClick = { showJson = true })
                 MenuOption(stringResource(R.string.message_action_delete),
-                    { confirmDelete = true })
+                    danger = true, onClick = { confirmDelete = true })
             }
         },
         confirmButton = {
