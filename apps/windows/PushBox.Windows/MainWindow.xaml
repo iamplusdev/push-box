@@ -367,15 +367,10 @@
                                   Stretch="Uniform"
                                   Margin="0,0,0,16"/>
                             
-                            <TextBlock Text="从左侧选一条会话线" Style="{DynamicResource Text.H3}" 
+                            <!-- 两句话说的是一件事，并成一句：选会话就是开始聊天 -->
+                            <TextBlock Text="从左侧选一条会话线开始聊天" Style="{DynamicResource Text.H3}"
                                        HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource Fg.Primary}"
-                                       Margin="0,0,0,8"/>
-                            
-                            <TextBlock Text="选择一个会话开始聊天" Style="{DynamicResource Text.Small}"
-                                       HorizontalAlignment="Center"
-                                       Foreground="{DynamicResource Fg.Secondary}"
-                                       TextWrapping="Wrap"/>
+                                       Foreground="{DynamicResource Fg.Primary}" />
                         </StackPanel>
                     </Grid>
                 </Border>
