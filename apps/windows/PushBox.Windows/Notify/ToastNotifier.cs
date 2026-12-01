@@ -91,6 +91,18 @@ public sealed class ToastNotifier : INotifier
     {
         try
         {
+            // 同会话只留这一条：一个组攒到一定条数，Windows 会把它压成一条没有载荷的
+            // toastCondensed 占位卡（应用名 + "新通知"），点它既没有 launch 也没有摘要——
+            // 用户报的"点击不跳、摘要不显示"就是那张卡。先按组收掉旧的再发，组里永远只有一条，
+            // Windows 也就没有可压的东西；计数行照样是这张卡上的第三行。
+            try
+            {
+                ToastNotificationManager.History.RemoveGroup(plan.Group, ToastRegistration.Aumid);
+            }
+            catch (Exception)
+            {
+                // 收不掉旧的也照发新的：留一张过期卡总比收不到通知好
+            }
             // 出声与否全在 XML 的 <audio> 上（见 ToastXml）：ToastNotification 没有 Silent 这个属性，
             // 而"省略 audio 等于放默认音"而不是静音，所以静音必须显式写成 displayOnly。
             Notifier().Show(new ToastNotification(ToastXml.Build(plan))
@@ -115,6 +127,7 @@ public sealed class ToastNotifier : INotifier
     /// 会话被打开或被"全部已读"收掉：通知中心里那一组还挂着的话就成了过期的红点。
     /// Android 那边是 <c>cancelAll()</c>（它没有按会话取消的粒度），PC 上 <c>RemoveGroup</c> 正好按会话收，
     /// 于是这一句比手机端更准：看过一条不该把另一条没看过的也抹掉。
+    /// 必须带 AUMID：未打包进程没有包身份，不带 AUMID 的那个重载在真机上直接抛"找不到元素"（0x80070490）。
     /// </summary>
     public void Forget(string group)
     {
@@ -122,11 +135,28 @@ public sealed class ToastNotifier : INotifier
         try
         {
             // 静态那一个 History 才有 RemoveGroup；实例上的 ToastNotifier 没有 History 成员
-            ToastNotificationManager.History.RemoveGroup(group);
+            ToastNotificationManager.History.RemoveGroup(group, ToastRegistration.Aumid);
         }
         catch (Exception e)
         {
             LastFailure = e.GetType().Name;
+        }
+    }
+
+    /// <summary>
+    /// 启动时把上一次进程留在通知中心里的卡片统一收掉。旧条目不只是"过期"：一个组攒多了会被
+    /// Windows 压成 toastCondensed——那张卡没有载荷，点不动也没有摘要，只能等它自己消失或被新消息顶掉。
+    /// 消息都在库里、红点由主窗按库重算，通知中心这几条不需要跨进程续命。
+    /// </summary>
+    public static void ClearHistory()
+    {
+        try
+        {
+            ToastNotificationManager.History.Clear(ToastRegistration.Aumid);
+        }
+        catch (Exception)
+        {
+            // 清不掉不动启动：新通知照常发
         }
     }
 

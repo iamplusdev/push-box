@@ -107,6 +107,9 @@ public partial class App : Application
         ThemeManager.Follow(_settings.Theme);
         // 裸 WinRT 不给未打包应用注册入口，这两处 HKCU 就是那个入口（AUMID + 协议处理器）
         ToastRegistration.Ensure(exe);
+        // 上一次留的通知卡片在这里统一收掉：攒成 toastCondensed 的那张"新通知"空卡点不动也读不到摘要，
+        // 而库里、主窗里该有的未读一条不少（见 ToastNotifier.ClearHistory）
+        ToastNotifier.ClearHistory();
         ReconcileAutoStart(exe);
         _tray = new TrayIcon(BuildTrayActions(), _settings);
 

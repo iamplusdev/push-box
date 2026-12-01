@@ -9,6 +9,31 @@
 
 ---
 
+## 未发布 —— Windows 通知「点了不跳、没有摘要」（2026-11-30）
+
+> 用户报：Windows 收到消息，点通知没法跳转到会话，也看不到摘要。截图是一张只有「PushBox / 新通知」的卡片。
+> 查下来 toast 的 XML、AUMID 注册、协议处理器全对——是 Windows 把攒满的会话组压成了一张没有内容的占位卡。
+
+### 改了什么
+
+1. **同一会话只留一条通知**：原来每条消息都发一条新卡（Tag=消息 id、Group=会话），只有打开会话才收掉整组，同一会话能攒到六七十条。组攒多了，Windows 会把整组压成一条**载荷 0 字节**的 `toastCondensed` 占位卡——显示「应用名 + 新通知」，点它没有 launch 可跟、没有摘要可读，正是用户截图那张。现在 `ToastNotifier.Show` 发新卡前先按组 `History.RemoveGroup(group, AUMID)`，一个会话永远只有最新一条，「N 条新消息」计数行就在这张卡的第三行。
+2. **`Forget` 补上 AUMID 作用域**：`History.RemoveGroup(group)` 不带 AUMID 时按调用进程身份解析，未打包 exe 上实测直接抛 `0x80070490 找不到元素`——原来打开会话时那句其实没收掉任何通知。
+3. **启动收掉上一批卡片**：`ToastNotifier.ClearHistory()` 在 `OnStartup` 里 `History.Clear(AUMID)`，把上一次进程留下的、已经攒成空卡的条目一并清掉。消息与未读都在库里、红点按库重算，通知中心不需要跨进程续命。
+
+### 用例（+1，`dotnet test` 718/718）
+
+- `AConversationHoldsOneCardInTheNotificationCenter`：同会话连发两条后，`History.GetHistory(AUMID)` 里该组必须只剩一条，且留下那条的 XML 里既有最后一条摘要也有 `pushbox:conv/…`。toast 发不出去的机器上走退路，这条自动放过（与既有 `AFrameIsDeliveredOrFallBackToTheBalloonButNeverBoth` 同一口径）。
+
+### 实测
+
+- 临时 AUMID 的真机探针（Action Center 截图 + WinRT 直发）：1 条 = 完整卡片；同组 4 条 = 最新一条 +「+3 个通知」；`RemoveGroup` 后重发 = 回到 1 条完整卡片。
+- 查 WNP 库：`PushBox.Windows` 的 18 条真卡载荷全部正确（标题=会话名、正文=摘要、`launch=pushbox:conv/…`、`activationType=protocol`），另有 9 条 0 字节 `toastCondensed` 按会话分组——空卡的身份由此坐实。
+- 改后的 `--notify-smoke` 连发两条：`delivered=2 suppressed=0 failure=-`，WNP 库里该组只剩 1 条，第三行是「2 条新消息」。
+- 点击链路不受影响：`pushbox:` 协议 → 第二个实例 → 管道递给主实例 → 切到那条会话（既有 `--notify-smoke` 与日志复核）。DND 开启时本机只显示通知中心卡片、不弹横幅，属系统设置，不是缺陷。
+- `ci.yml` 的 `$CS_BASELINE` 708 → 718：本轮 +1，余下 9 条是前几轮加用例没跟着抬地板的欠账，一并抬平。
+
+---
+
 ## 未发布 —— PC 切会话剩下的那两百毫秒（2026-11-04）
 
 > 缓存 + "从上一屏的底接上去"之后，用户仍报"切换发送人还是有点卡"。这一轮先把那一拍拆开量清楚，

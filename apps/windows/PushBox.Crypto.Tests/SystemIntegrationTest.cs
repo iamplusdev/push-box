@@ -432,6 +432,41 @@ public sealed class SystemIntegrationTest : IDisposable
     }
 
     [Fact]
+    public void AConversationHoldsOneCardInTheNotificationCenter()
+    {
+        // 用户报的"点击不跳、摘要不显示"：一组攒到一定条数后 Windows 把整组压成一条没有载荷的
+        // toastCondensed 占位卡（应用名 + "新通知"），点它既没有 launch 也没有摘要。
+        // Show 现在先按组收掉旧的，所以同会话连发两条之后，组里剩下的必须是**最后那条真卡**。
+        var shown = new ConcurrentQueue<ToastPlan>();
+        var notifier = Notifier(new AlertPolicy(() => ClientSettings.Defaults, () => DateTimeOffset.Now), shown);
+        var sender = "one-card-" + Guid.NewGuid().ToString("N")[..8];
+        var group = ToastPlan.GroupOf("83271504", sender);
+
+        try
+        {
+            notifier.Notify(Support.Message(id: "W16CARD00000000000000000001", channel: "83271504",
+                sender: sender, summary: "第一条"));
+            notifier.Notify(Support.Message(id: "W16CARD00000000000000000002", channel: "83271504",
+                sender: sender, summary: "第二条"));
+
+            // toast 发不出去的机器（AUMID 没注册 / 用户在系统设置里关了本应用）走退路，这条只能在真发出去时验
+            if (notifier.Delivered == 0) return;
+
+            var mine = global::Windows.UI.Notifications.ToastNotificationManager.History
+                .GetHistory(ToastRegistration.Aumid)
+                .Where(n => n.Group == group).ToList();
+            var card = Assert.Single(mine);
+            var xml = card.Content.GetXml();
+            Assert.Contains("第二条", xml);
+            Assert.Contains(ToastProtocol.OpenUri("83271504", sender), xml);
+        }
+        finally
+        {
+            notifier.Forget(group);
+        }
+    }
+
+    [Fact]
     public void TheSettingProbeReadsWhatTheSystemThinksOfThisApplication()
     {
         var notifier = new ToastNotifier(
