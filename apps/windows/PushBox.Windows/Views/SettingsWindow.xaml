@@ -255,7 +255,8 @@
                     <!-- 我的频道列表 -->
                     <TextBlock Text="我的频道" Style="{DynamicResource Text.H3}"
                                Foreground="{DynamicResource Fg.Primary}" Margin="0,24,0,8" />
-                    <ListBox x:Name="ChannelList" Height="160" Margin="0,8,0,0"
+                    <!-- 高度跟着条目走：只有一两条时不摆一只 160 高的空框，条目多了到 260 封顶后在框内滚 -->
+                    <ListBox x:Name="ChannelList" MaxHeight="260" Margin="0,8,0,0"
                              SelectionChanged="OnChannelSelected">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
