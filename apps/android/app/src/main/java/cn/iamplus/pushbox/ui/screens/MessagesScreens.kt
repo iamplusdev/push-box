@@ -32,8 +32,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.selection.selectable
@@ -100,11 +101,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -121,6 +124,7 @@ import cn.iamplus.pushbox.data.MessageRow
 import cn.iamplus.pushbox.sync.SyncEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -815,16 +819,26 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
     val context = LocalContext.current
     val text = messageText(row)
     val accent = levelAccent(row.level)
+    val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
     
-    // 使用 Column 包裹整个消息，确保气泡主体与头像顶部对齐
+    // 使用 Column 包裹整个消息：时间在组上方居中，气泡行里是头像与正文
     Column {
+        // 时间智能显示：只在分组第一条或跨日期时显示。放在组上方而不是首条气泡下方——
+        // 它代表的是"后面这几条"的起点，画在脚注位置会读成上一条的落款
+        if (showTime) {
+            Text(bubbleTimeLabel(row.createdAt), style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
+        }
         Row(verticalAlignment = Alignment.Top) {
             // §7.3 微信式对话流：每条左侧带发送者头像，与列表页/标题栏用的是同一套取图规则
             Avatar(senderName, senderId = row.senderId, sizeDp = 40)
             Spacer(Modifier.width(8.dp))
             Column(horizontalAlignment = Alignment.Start) {
-                // §7.3 消息类型标签：改为带背景色的 Badge 样式
-                typeLabel(row.msgType)?.let {
+                // §7.3 消息类型标签：只有正文/九宫格说不清的非常见类型才挂，
+                // 连发几张图时每条都顶一个「图片」只是噪音
+                typeBadge(row.msgType)?.let {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(4.dp),
@@ -852,10 +866,26 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                             drawRect(colors.divider, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx()))
                         })
                         // 只在会话内搜索时点得动：那一下是"退出筛选并跳到这条"，
-                        // 不搜索时气泡保持原样（点它不该有任何事发生）
-                        .pointerInput(text, onClick) {
-                            detectTapGestures(onTap = onClick?.let { hit -> { _ -> hit() } },
-                                onLongPress = { onLong() })
+                        // 不搜索时气泡保持原样（点它不该有任何事发生）。
+                        // 不能用 detectTapGestures：它一按下就 consume，正文里 URL 的
+                        // 点击层（Text 自己叠的 combinedClickable）会先被这把锁住。
+                        // 这里只认长按，普通抬起留给链接/滚动认领。
+                        .pointerInput(text, onClick, onLong, longPressMs) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var cancelled = false
+                                val up = withTimeoutOrNull(longPressMs) {
+                                    waitForUpOrCancellation() ?: let {
+                                        cancelled = true
+                                        null
+                                    }
+                                }
+                                when {
+                                    up == null && !cancelled -> onLong()
+                                    up != null && !up.isConsumed -> onClick?.invoke()
+                                    // 被链接或滚动消费：不做事
+                                }
+                            }
                         }
                         .padding(10.dp)) {
                     // §4.5 图片链路：有媒体槽就先出图（竖排九宫格），正文（若有）在图下方
@@ -872,8 +902,9 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                             else R.string.message_fulltext))
                     }
                 }
-                // §4.4 带 link 的消息给一个可点"打开链接"（第三方把 URL 放在 url 字段而非正文）
-                row.linkUrl?.takeIf { it.isNotBlank() }?.let { link ->
+                // §4.4 带 link 的消息给一个可点"打开链接"（第三方把 URL 放在 url 字段而非正文）。
+                // 正文里已经写着同一个地址时不重复画：正文里的 URL 本身可点
+                row.linkUrl?.takeIf { it.isNotBlank() && !text.contains(it.trim()) }?.let { link ->
                     TextButton(onClick = { openUrl(context, link) },
                         modifier = Modifier.padding(start = 0.dp, top = 4.dp)) {
                         Icon(Icons.Default.Link, contentDescription = null,
@@ -885,12 +916,6 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                     }
                 }
             }
-        }
-        // 时间智能显示：只在分组第一条或跨日期时显示，放在 Row 外面不影响对齐
-        if (showTime) {
-            Text(bubbleTimeLabel(row.createdAt), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 48.dp, top = 2.dp)) // 48dp = 头像40 + 间距8
         }
     }
 }
@@ -905,6 +930,10 @@ internal fun typeLabel(type: String): String? = when (type) {
     else -> null
 }
 
+/** 徽标只在"正文自己说不清"时挂：图片有九宫格、链接有可点的地址，不必每条都顶一个字。 */
+internal fun typeBadge(type: String): String? =
+    typeLabel(type)?.takeIf { type != "image" && type != "link" }
+
 internal fun openUrl(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 }
@@ -916,13 +945,17 @@ internal val INLINE_MD = Regex("""\*\*(.+?)\*\*|`(.+?)`""")
  * §8 轻量 Markdown：仅 **粗体** 与 `行内代码`，并给正文里的裸 URL 上蓝色下划线样式。
  * 分词后一次性拼 AnnotatedString，URL 着色在拼接后的整串上扫描，索引天然对齐；
  * 完整 CommonMark 渲染留给后续引入渲染库，这里不手搓解析器以免边界 bug。
+ *
+ * 正文里的 URL 挂 Clickable 链接注解：没有 url 字段的消息靠它自己就能点开，
+ * 有 url 字段但正文已含同一地址时，气泡底下那个"打开链接"按钮也就不必再画。
  */
 @Composable
 internal fun renderRichText(text: String): AnnotatedString {
     val linkColor = MaterialTheme.colorScheme.primary
     val codeColor = MaterialTheme.colorScheme.onSurface
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
-    return buildAnnotatedString {
+    val context = LocalContext.current
+    val md = buildAnnotatedString {
         var cursor = 0
         INLINE_MD.findAll(text).forEach { m ->
             if (m.range.first > cursor) append(text.substring(cursor, m.range.first))
@@ -941,13 +974,25 @@ internal fun renderRichText(text: String): AnnotatedString {
             cursor = m.range.last + 1
         }
         if (cursor < text.length) append(text.substring(cursor))
-        val plain = toString()
-        INLINE_URL.findAll(plain).forEach {
-            addStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-                it.range.first, it.range.last + 1)
-        }
     }
+    // 在拼好的整串上扫 URL：Builder.toString() 是 Any 的调试串，得先拿到 AnnotatedString 再扫
+    val out = AnnotatedString.Builder(md)
+    INLINE_URL.findAll(md.text).forEach { m ->
+        val url = trimUrlTail(m.value)
+        if (url.isEmpty()) return@forEach
+        val start = m.range.first
+        val end = start + url.length
+        out.addStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+            start, end)
+        out.addLink(LinkAnnotation.Clickable(tag = "url",
+            linkInteractionListener = { openUrl(context, url) }), start, end)
+    }
+    return out.toAnnotatedString()
 }
+
+/** 中文正文里地址常直接接句号/顿号（"文档在https://x.y/z。"），这些标点不属于地址。 */
+internal fun trimUrlTail(url: String): String =
+    url.trimEnd { it in "。，、；：！？…）】》」』”’" }
 
 /** §7.4/§9.2 轻量 Markdown：标题/列表/引用/代码块(横向滚动)/表格/段落；内联沿用 renderRichText。 */
 @Composable
