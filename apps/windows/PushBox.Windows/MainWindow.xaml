@@ -284,6 +284,9 @@
                                TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
                 </Grid>
+                <!-- 顶栏与消息流之间这条线，左栏、会话列表各自都有一条竖向的，这一格横向补齐 -->
+                <Border Grid.Row="0" Height="1" VerticalAlignment="Bottom"
+                        Background="{DynamicResource Divider}" />
 
                 <Grid Grid.Row="1">
                     <!-- 虚拟化：滚动条必须长在 ItemsControl 自己的模板里。外面再套一个 ScrollViewer 的话，
