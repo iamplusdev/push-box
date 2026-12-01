@@ -82,7 +82,8 @@ class SenderAvatarStoreTest {
     assertThat(store.findMessageWithSender(msgId).getString("sender_avatar")).isNull();
 
     store.setSenderAvatarKey(CHANNEL, BOT,
-        MediaObjects.avatarKey(CHANNEL, MediaObjects.avatarToken(BOT)), "none", null);
+        MediaObjects.avatarKey(CHANNEL, MediaObjects.avatarToken(BOT)), "none", null,
+        "a".repeat(64), null, System.currentTimeMillis());
 
     String expected = "/api/v1/avatars/" + MediaObjects.avatarToken(BOT);
     Row withSender = store.findMessageWithSender(msgId);
@@ -102,7 +103,8 @@ class SenderAvatarStoreTest {
     String key = MediaObjects.avatarKey(CHANNEL, MediaObjects.avatarToken(BOT));
     store.upsertSender(CHANNEL, BOT, "头像机器人", URL, MediaObjects.avatarToken(BOT),
         System.currentTimeMillis());
-    store.setSenderAvatarKey(CHANNEL, BOT, key, "none", null);
+    store.setSenderAvatarKey(CHANNEL, BOT, key, "none", null, "b".repeat(64), null,
+        System.currentTimeMillis());
 
     Row current = store.findSenderAvatar(CHANNEL, BOT);
     assertThat(current.getString("avatar_url")).isEqualTo(URL);
@@ -126,7 +128,8 @@ class SenderAvatarStoreTest {
     store.upsertSender(CHANNEL, BOT, "头像机器人", URL, token, System.currentTimeMillis());
     // 同一个 sender_id 出现在别人组的频道里：token 一样，只能靠 group 定到唯一一行
     store.upsertSender(OTHER, BOT, "同名机器人", URL, token, System.currentTimeMillis());
-    store.setSenderAvatarKey(CHANNEL, BOT, key, "none", null);
+    store.setSenderAvatarKey(CHANNEL, BOT, key, "none", null, "c".repeat(64), null,
+        System.currentTimeMillis());
 
     assertThat(store.senderAvatarForRead(GROUP, token).getString("avatar_key")).isEqualTo(key);
     assertThat(store.senderAvatarForRead(OUTSIDE, token)).isNull();
@@ -135,19 +138,27 @@ class SenderAvatarStoreTest {
   }
 
   @Test
-  @DisplayName("⑤ 同组两个频道共用一个 sender_id：对象键按频道编，取哪一行必须是确定的")
-  void sameSenderAcrossGroupChannelsIsDeterministic() {
+  @DisplayName("⑤ 同组两个频道共用一个 sender_id：取最近还在发消息的频道那张脸，同刻按频道号定序")
+  void sameSenderAcrossGroupChannelsPicksMostRecent() {
     String token = MediaObjects.avatarToken(BOT);
-    store.upsertSender(CHANNEL, BOT, "头像机器人", URL, token, System.currentTimeMillis());
-    store.upsertSender(THIRD, BOT, "头像机器人", URL, token, System.currentTimeMillis());
-    store.setSenderAvatarKey(THIRD, BOT, MediaObjects.avatarKey(THIRD, token), "none", null);
+    long now = System.currentTimeMillis();
+    store.upsertSender(CHANNEL, BOT, "头像机器人", URL, token, now);
+    store.upsertSender(THIRD, BOT, "头像机器人", URL, token, now + 1);
+    store.setSenderAvatarKey(THIRD, BOT, MediaObjects.avatarKey(THIRD, token), "none", null,
+        "d".repeat(64), null, now);
 
     // 只有第二频道存了头像时它才是答案
     assertThat(store.senderAvatarForRead(GROUP, token).getString("avatar_key"))
         .isEqualTo(MediaObjects.avatarKey(THIRD, token));
 
-    store.setSenderAvatarKey(CHANNEL, BOT, MediaObjects.avatarKey(CHANNEL, token), "none", null);
-    // 两边都有键之后按 channel_no 取第一行：不加 ORDER BY 的话同一条 URL 每次刷新可能换一张图
+    store.setSenderAvatarKey(CHANNEL, BOT, MediaObjects.avatarKey(CHANNEL, token), "none", null,
+        "e".repeat(64), null, now);
+    // 两边都有键：取 last_msg_at 更新的那一行——对象键是按频道编的，挑错频道就是在发旧头像
+    assertThat(store.senderAvatarForRead(GROUP, token).getString("avatar_key"))
+        .isEqualTo(MediaObjects.avatarKey(THIRD, token));
+
+    // 第一频道又来了一条消息：现在它才是"最近发言"的那一张
+    store.upsertSender(CHANNEL, BOT, "头像机器人", URL, token, now + 2);
     assertThat(store.senderAvatarForRead(GROUP, token).getString("avatar_key"))
         .isEqualTo(MediaObjects.avatarKey(CHANNEL, token));
   }

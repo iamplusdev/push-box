@@ -6,6 +6,7 @@ import dev.pushbox.server.repo.PbStore;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -61,8 +62,11 @@ public class MediaController {
     String thumbKey = row.getString("thumb_key");
     // 缩略图可能压根没有（WebP 无解码器、原图已经小于边长阈值）：这时降级发原图，
     // 客户端图片加载器不用为"404 后再请求一次 full"写分支
-    String key = "thumb".equals(size) && thumbKey != null ? thumbKey : row.getString("object_key");
-    return serve(key, row.getBytes("sse_key_wrapped"), row.getString("mime"), "media");
+    boolean thumb = "thumb".equals(size) && thumbKey != null;
+    String key = thumb ? thumbKey : row.getString("object_key");
+    // ETag 跟着实际下发的字节走：缩略图与原图内容不同，同一个 sha 不能给两种表示共用
+    String etag = etagOf(row.getString("sha256"), thumb ? "-thumb" : null);
+    return serve(key, row.getBytes("sse_key_wrapped"), row.getString("mime"), "media", etag, http);
   }
 
   /**
@@ -81,24 +85,70 @@ public class MediaController {
       // 没转存成功与别的组的 token 共用 404，客户端按首字占位画
       throw ApiException.notFound("avatar");
     }
-    return serve(key, row.getBytes("sse_key_wrapped"), null, "avatar");
+    return serve(key, row.getBytes("sse_key_wrapped"), null, "avatar",
+        etagOf(row.getString("avatar_sha256"), null), http);
   }
 
   /**
    * 库里那一列 {@code sse_key_wrapped} 决定这次读要不要带客户钥：老对象是明文写的，
    * 传 null 就按明文读，所以 pb.s3.object-encrypt 的切换不影响历史数据（§4.5）。
+   *
+   * <p>ETag 是库里那张图的 sha256：客户端带着 {@code If-None-Match} 回来、字节又没变时，
+   * 这里连桶都不用碰，直接回 304。缓存头仍是 {@code no-store}——头像换了必须立刻可见，
+   * 客户端该记的是"这张图的内容指纹是谁"（它自己的磁盘缓存），而不是让 HTTP 层替它缓存。
    */
   private ResponseEntity<byte[]> serve(String objectKey, byte[] sseKeyWrapped, String fallbackMime,
-      String what) {
+      String what, String etag, HttpServletRequest http) {
+    if (notModified(http, etag)) {
+      return ResponseEntity.status(HttpStatus.NOT_MODIFIED)
+          .header(HttpHeaders.CACHE_CONTROL, "no-store")
+          .header(HttpHeaders.ETAG, etag)
+          .build();
+    }
     MediaObjects.Loaded loaded = objects.load(objectKey, sseKeyWrapped);
     if (loaded == null) {
       // 状态是 ready 但桶里查无此对象：宽限期真删之后不该再被读到，走到这里说明桶被动过
       throw ApiException.notFound(what);
     }
-    return ResponseEntity.ok()
+    ResponseEntity.BodyBuilder builder = ResponseEntity.ok()
         .header(HttpHeaders.CACHE_CONTROL, "no-store")
-        .contentType(contentType(loaded.contentType(), fallbackMime))
-        .body(loaded.body());
+        .contentType(contentType(loaded.contentType(), fallbackMime));
+    if (etag != null) {
+      builder.header(HttpHeaders.ETAG, etag);
+    }
+    return builder.body(loaded.body());
+  }
+
+  /** 带引号的强 ETag；sha 缺失（历史行没补过指纹）就没有 ETag，走原来的全量返回。 */
+  private static String etagOf(String sha256, String suffix) {
+    if (sha256 == null || sha256.isBlank()) {
+      return null;
+    }
+    return "\"" + sha256 + (suffix == null ? "" : suffix) + "\"";
+  }
+
+  /** If-None-Match 按 RFC 逐项比对：允许逗号列表、W/ 弱前缀与 *。 */
+  private static boolean notModified(HttpServletRequest http, String etag) {
+    if (etag == null) {
+      return false;
+    }
+    String header = http.getHeader(HttpHeaders.IF_NONE_MATCH);
+    if (header == null) {
+      return false;
+    }
+    for (String part : header.split(",")) {
+      String value = part.trim();
+      if ("*".equals(value)) {
+        return true;
+      }
+      if (value.startsWith("W/")) {
+        value = value.substring(2).trim();
+      }
+      if (etag.equals(value)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Content-Type 用对象当初写进去的那一份；缺了就按库里的 mime 兜，再缺只回二进制。 */

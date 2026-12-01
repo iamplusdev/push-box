@@ -7,8 +7,10 @@ import com.mybatisflex.core.row.Db;
 import com.mybatisflex.core.row.Row;
 import dev.pushbox.core.api.IngestRequest;
 import dev.pushbox.core.api.IngestResponse;
+import dev.pushbox.server.media.MediaObjects;
 import dev.pushbox.server.repo.PbStore;
 import dev.pushbox.server.web.ApiException;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +38,10 @@ class IngestServiceTest {
   private PbStore store;
   @Autowired
   private IngestService ingest;
+  @Autowired
+  private MediaObjects objects;
+
+  private final List<String> avatarKeys = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
@@ -46,6 +52,10 @@ class IngestServiceTest {
 
   @AfterEach
   void tearDown() {
+    for (String key : avatarKeys) {
+      objects.delete(key);
+    }
+    avatarKeys.clear();
     Db.updateBySql("DELETE FROM media_objects WHERE channel_no = ?", CHANNEL);
     Db.updateBySql("DELETE FROM messages WHERE channel_no = ?", CHANNEL);
     Db.updateBySql("DELETE FROM senders WHERE channel_no = ?", CHANNEL);
@@ -266,6 +276,24 @@ class IngestServiceTest {
     assertThat(resp.level()).isEqualTo("warning");
     assertThat(Db.selectOneBySql("SELECT level FROM messages WHERE msg_id = ?", resp.id())
         .getString("level")).isEqualTo("warning");
+  }
+
+  @Test
+  @DisplayName("⑬ 内联头像入库前同步转存：200 回给第三方时，首帧/补拉的 sender_avatar 已经在库里")
+  void inlineAvatarIsStoredBeforeFirstFrame() {
+    String sender = "inline-avatar-bot";
+    String png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGA"
+        + "hKmMIQAAAABJRU5ErkJggg==";
+    avatarKeys.add(MediaObjects.avatarKey(CHANNEL, MediaObjects.avatarToken(sender)));
+
+    IngestResponse resp = ingest.ingest(new IngestRequest(CHANNEL, SECRET, "text",
+        "带内联头像的消息", sender, "内联机器人", "data:image/png;base64," + png, null, "info",
+        null, null, null, null, null, null), IP);
+
+    // URL 头像在异步抓完之前这一列是 NULL；内联图不出网，转存必须发生在帧快照之前
+    assertThat(store.findMessageWithSender(resp.id()).getString("sender_avatar"))
+        .isEqualTo("/api/v1/avatars/" + MediaObjects.avatarToken(sender));
+    assertThat(store.findSenderAvatar(CHANNEL, sender).getString("avatar_key")).isNotNull();
   }
 
   private static IngestRequest request(String channel, String secret, String type, String content,

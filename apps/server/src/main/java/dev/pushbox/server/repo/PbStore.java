@@ -285,33 +285,48 @@ public class PbStore {
   }
 
   /**
-   * 头像转存任务的前置查询：来源没变且已经有对象键，就说明这张头像早就存好了。
-   * 加密两列也要带上——覆盖写同一个对象键时延用原来那把客户钥，换钥会让读侧撞空窗（§4.5）。
+   * 头像转存任务的前置查询：来源没变、已经有对象键、并且最近一次核对还在复核窗口内，
+   * 才说明这张头像不需要动。加密两列也要带上——覆盖写同一个对象键时延用原来那把客户钥，
+   * 换钥会让读侧撞空窗（§4.5）。{@code avatar_sha256} 用来判断重抓回来的内容变没变，
+   * {@code avatar_source_sha} 用来判断内联图是不是同一张。
    */
   public Row findSenderAvatar(String channelNo, String senderId) {
-    return Db.selectOneBySql("SELECT avatar_url, avatar_key, enc_mode, sse_key_wrapped FROM senders"
+    return Db.selectOneBySql("SELECT avatar_url, avatar_key, enc_mode, sse_key_wrapped,"
+        + " avatar_sha256, avatar_source_sha, avatar_checked_at FROM senders"
         + " WHERE channel_no=? AND sender_id=?", channelNo, senderId);
   }
 
   /** 转存成功才写键：来源列保持第三方给的原值，用来判断"来源变了没"。 */
   public void setSenderAvatarKey(String channelNo, String senderId, String objectKey, String encMode,
-      byte[] sseKeyWrapped) {
-    Db.updateBySql("UPDATE senders SET avatar_key=?, enc_mode=?, sse_key_wrapped=?"
-        + " WHERE channel_no=? AND sender_id=?", objectKey, encMode, sseKeyWrapped, channelNo,
-        senderId);
+      byte[] sseKeyWrapped, String sha256, String sourceSha, long now) {
+    Db.updateBySql("UPDATE senders SET avatar_key=?, enc_mode=?, sse_key_wrapped=?,"
+        + " avatar_sha256=?, avatar_source_sha=?, avatar_checked_at=?"
+        + " WHERE channel_no=? AND sender_id=?", objectKey, encMode, sseKeyWrapped, sha256,
+        sourceSha, now, channelNo, senderId);
+  }
+
+  /**
+   * 复核结论是"内容没变"：对象与 sha 都不动，只把核对时间推近。
+   * 不能顺手改 avatar_key 之类的列——读侧随时在读这一行，没变的字节不该出现任何写窗口。
+   */
+  public void touchSenderAvatarChecked(String channelNo, String senderId, long now) {
+    Db.updateBySql("UPDATE senders SET avatar_checked_at=?"
+        + " WHERE channel_no=? AND sender_id=?", now, channelNo, senderId);
   }
 
   /**
    * 头像读接口（§5.2）的查询：group 与"已经转存成功"都进 WHERE，跨组、没存成与不存在就共用同一个
    * 空结果，不给"猜别人组的 sender 是否存在"留缝隙。同一个 sender_id 可以出现在同组的多个频道里，
-   * 而对象键是按频道编的，所以必须 ORDER BY 才能保证 LIMIT 1 每次回同一行。
+   * 而对象键与复核结果都是按频道编的，所以取"最近还在这个频道发言"的那一行——
+   * 发送者刚在别的频道换了头像，读侧就该给新的那张。同刻发言按 channel_no 定序，保证每次回同一行。
    */
   public Row senderAvatarForRead(String groupId, String avatarToken) {
     return Db.selectOneBySql("""
-        SELECT s.avatar_key, s.enc_mode, s.sse_key_wrapped, c.group_id FROM senders s
+        SELECT s.avatar_key, s.avatar_sha256, s.enc_mode, s.sse_key_wrapped, c.group_id
+        FROM senders s
         JOIN channels c ON c.channel_no = s.channel_no
         WHERE c.group_id = ? AND s.avatar_token = ? AND s.avatar_key IS NOT NULL
-        ORDER BY s.channel_no LIMIT 1""", groupId, avatarToken);
+        ORDER BY s.last_msg_at DESC, s.channel_no LIMIT 1""", groupId, avatarToken);
   }
 
   // ---------- messages ----------
@@ -705,7 +720,7 @@ public class PbStore {
   /** 媒体读接口（§5.2）一次取回槽位与消息的删除标记，归属校验才能只看一次查询的结果。 */
   public Row mediaSlotForRead(String msgId, int idx) {
     return Db.selectOneBySql("""
-        SELECT mo.idx, mo.status, mo.object_key, mo.thumb_key, mo.mime, mo.group_id,
+        SELECT mo.idx, mo.status, mo.object_key, mo.thumb_key, mo.mime, mo.group_id, mo.sha256,
                mo.enc_mode, mo.sse_key_wrapped, m.deleted_at AS msg_deleted_at
         FROM media_objects mo
         JOIN messages m ON m.msg_id = mo.msg_id

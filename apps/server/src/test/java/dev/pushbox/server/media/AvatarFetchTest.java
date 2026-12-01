@@ -113,7 +113,9 @@ class AvatarFetchTest {
     keys.add(existing);
     store.upsertSender(CHANNEL, sender, "头像", PNG_URL,
         MediaObjects.avatarToken(sender), System.currentTimeMillis());
-    store.setSenderAvatarKey(CHANNEL, sender, existing, "none", null);
+    // 核对时间写成"刚刚"：复用窗口内的同来源请求不该再出网（窗口外的复核由 AvatarRecheckTest 管）
+    store.setSenderAvatarKey(CHANNEL, sender, existing, "none", null, null, null,
+        System.currentTimeMillis());
 
     // 同步入口：复用分支直接返回旧键，一次下载都不发起
     assertThat(fetcher.storeAvatar(CHANNEL, sender, AvatarSource.parse(PNG_URL)))

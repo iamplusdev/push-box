@@ -230,6 +230,12 @@ public class PbProperties {
     private int avatarSize = 256;
     /** §14：频道级图片抓取频率限制（每分钟），默认 30 次/分钟。 */
     private int fetchRatePerChannelPerMin = 30;
+    /**
+     * §4.5 头像复核间隔：同一个来源转存过之后，隔这么久再来一条消息就重抓一次、比对 sha256。
+     * 图床 URL 常年不变而内容会换，只按"来源没变"复用会让头像永远停在第一张。
+     * {@code <= 0} 表示每次都复核（测试与排障用）。
+     */
+    private Duration avatarRecheck = Duration.ofMinutes(10);
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean v) { this.enabled = v; }
@@ -259,6 +265,8 @@ public class PbProperties {
     public void setAvatarSize(int v) { this.avatarSize = v; }
     public int getFetchRatePerChannelPerMin() { return fetchRatePerChannelPerMin; }
     public void setFetchRatePerChannelPerMin(int v) { this.fetchRatePerChannelPerMin = v; }
+    public Duration getAvatarRecheck() { return avatarRecheck; }
+    public void setAvatarRecheck(Duration v) { this.avatarRecheck = v; }
   }
 
   /** §5.2 GET /api/v1/search：ngram_token_size=2 时单字查询必须能落回 LIKE。 */

@@ -196,12 +196,27 @@ public class MediaFetchService {
   }
 
   /** @return 落库的对象键；null 表示这次没存成（来源列已经写好，等第三方换头像时自然再试一次）。 */
-  String storeAvatar(String channelNo, String senderId, AvatarSource source) {
+  public String storeAvatar(String channelNo, String senderId, AvatarSource source) {
     String token = MediaObjects.avatarToken(senderId);
     Row current = store.findSenderAvatar(channelNo, senderId);
-    if (current != null && source.source().equals(current.getString("avatar_url"))
-        && current.getString("avatar_key") != null) {
-      return current.getString("avatar_key");
+    String currentUrl = current == null ? null : current.getString("avatar_url");
+    String existingKey = current == null ? null : current.getString("avatar_key");
+    boolean sameSource = source.source().equals(currentUrl);
+    long now = System.currentTimeMillis();
+    if (existingKey != null) {
+      if (!source.needsFetch()) {
+        // 内联图：来源指纹与当初落库的那一份一致，等于内容没变，既不复核也不重解码。
+        // 不能拿 avatar_url 判——入库时它已经被这条消息改写成新指纹了。
+        if (source.fingerprint().equals(current.getString("avatar_source_sha"))) {
+          return existingKey;
+        }
+      } else if (sameSource) {
+        Long checkedAt = current.getLong("avatar_checked_at");
+        long window = Math.max(0L, media.getAvatarRecheck().toMillis());
+        if (checkedAt != null && now - checkedAt < window) {
+          return existingKey;
+        }
+      }
     }
     byte[] body;
     String mime;
@@ -224,11 +239,18 @@ public class MediaFetchService {
       return null;
     }
     AvatarImage.Normalized avatar = AvatarImage.normalize(body, mime, media.getAvatarSize());
+    String sha256 = sha256Hex(avatar.body());
+    if (sameSource && existingKey != null && sha256.equals(current.getString("avatar_sha256"))) {
+      // 复核结论是"内容没变"：只推核对时间，不动对象——客户端那边的 ETag 也就不变
+      store.touchSenderAvatarChecked(channelNo, senderId, now);
+      return existingKey;
+    }
     String key = MediaObjects.avatarKey(channelNo, token);
     // 换头像是在同一个对象键上覆盖写：延用库里那把客户钥，读侧就不会撞上"新字节配旧封装钥"的空窗
     MediaObjects.PutResult stored = objects.put(key, avatar.body(), avatar.mime(),
         objects.reuseKey(current == null ? null : current.getBytes("sse_key_wrapped")));
-    store.setSenderAvatarKey(channelNo, senderId, key, stored.encMode(), stored.sseKeyWrapped());
+    store.setSenderAvatarKey(channelNo, senderId, key, stored.encMode(), stored.sseKeyWrapped(),
+        sha256, source.fingerprint(), now);
     log.info("头像已转存 channel={} sender={} mime={} bytes={} rawBytes={} {}x{}", channelNo, senderId,
         avatar.mime(), avatar.body().length, body.length, avatar.width(), avatar.height());
     return key;

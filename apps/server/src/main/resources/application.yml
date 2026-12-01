@@ -78,7 +78,8 @@ pb:
   # 的 pending 槽位记成 queue_full 并照常下发，绝不无界堆积、也绝不把消息卡在"永远没有第一帧"。
   # concurrency 从 4 降到 2：一张 1200 万像素的大图解码就是几十 MB 的 ARGB 缓冲，改小堆上限之后
   # 四路同时解码会直接顶到 -Xmx；两路对家庭规模的抓取量没有可见差别，却把峰值内存砍掉一半。
-  media: { retry-max: 3, retry-initial-delay: 2m, retry-interval: 5m, queue-capacity: 256, concurrency: 2 }
+  # avatar-recheck 是头像复核窗口：同一个来源隔这么久再来消息就重抓一次比对 sha256，内容没变只推核对时间。
+  media: { retry-max: 3, retry-initial-delay: 2m, retry-interval: 5m, queue-capacity: 256, concurrency: 2, avatar-recheck: 10m }
   channels: { channel-no-length: 8, default-max-level: error, default-max-images: 4, secret-bytes: 16 }
   devices: { max-per-group: 5 }
   # D3 的默认口径仍是"消息永不自动清理"，所以 message-days 默认 0 = 关闭；填了天数才会按 created_at

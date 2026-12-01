@@ -206,7 +206,18 @@ public class IngestService {
         int contentBytes = content.getBytes(StandardCharsets.UTF_8).length;
         store.incrementDailyCounter(channelNo, images.size(), contentBytes, now);
       }
-      fetcher.enqueueAvatar(channelNo, senderId, avatar);
+      // §4.5 头像转存。内联 data: 图完全不出网，入库前同步存掉——第一帧与紧跟着的补拉就能带上
+      // sender_avatar，客户端不必先画首字占位再等复核换过来。URL 头像仍走异步：第三方图床可能
+      // 5–10s 才回，200 不能押在它身上。同步这条失败只记日志，消息照发（头像不是必填）。
+      if (avatar != null && !avatar.needsFetch()) {
+        try {
+          fetcher.storeAvatar(channelNo, senderId, avatar);
+        } catch (RuntimeException e) {
+          log.warn("内联头像转存失败 channel={} sender={}: {}", channelNo, senderId, e.toString());
+        }
+      } else {
+        fetcher.enqueueAvatar(channelNo, senderId, avatar);
+      }
 
       Row stored = store.findMessageWithSender(msgId);
       // D24：带图的消息进合并窗口，图文齐全只发一条帧；纯文字照旧立刻下发

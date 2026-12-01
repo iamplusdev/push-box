@@ -44,6 +44,17 @@ public record AvatarSource(String source, String url, byte[] inlineBytes, String
     return url != null;
   }
 
+  /**
+   * 内联图的来源指纹（sha256 hex），落库时写进 {@code senders.avatar_source_sha}：
+   * 之后要判断"是不是同一张内联图"只能看它，因为 avatar_url 已经被后一条消息改写成新指纹了。
+   * URL 来源没有指纹，返回 null。
+   */
+  public String fingerprint() {
+    String prefix = "data:sha256:";
+    return url == null && source != null && source.startsWith(prefix)
+        ? source.substring(prefix.length()) : null;
+  }
+
   private static AvatarSource inline(String value) {
     int comma = value.indexOf(',');
     if (comma <= 0 || value.length() - comma - 1 > MAX_INLINE_CHARS) {
