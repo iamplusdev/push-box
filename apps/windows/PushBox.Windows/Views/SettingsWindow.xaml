@@ -46,12 +46,20 @@
             </Setter>
         </Style>
         
-        <!-- 字段标签样式 -->
+        <!-- 字段标签样式（行内，治理位那个网格用） -->
         <Style x:Key="FieldLabelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="0,0,12,0" />
             <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+        </Style>
+
+        <!-- 字段标题（压在输入框上方）。频道号与密钥并排各一个空框时，用户分不清哪个填什么，
+             这颗标题就是那一行字；字号走 Small 一档，与说明文字同色，不抢输入框 -->
+        <Style x:Key="FieldCaption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+            <Setter Property="Margin" Value="0,0,0,6" />
         </Style>
         
         <!-- 列表：默认模板是白底 + 系统蓝选中条，深色下整块发白、选中也还是蓝的。
@@ -157,10 +165,11 @@
                                Foreground="{DynamicResource Fg.Primary}" Margin="0,16,0,8" />
                     <TextBlock Text="创建一个新频道来接收消息，名称留空则使用设备名"
                                Style="{DynamicResource Text.Label}" TextWrapping="Wrap"
-                               Foreground="{DynamicResource Fg.Secondary}" Margin="0,4,0,0"/>
+                               Foreground="{DynamicResource Fg.Secondary}" Margin="0,0,0,12"/>
                     
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <TextBox x:Name="NewChannelName" Width="280" />
+                    <TextBlock Style="{StaticResource FieldCaption}" Text="频道名称" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBox x:Name="NewChannelName" Width="320" />
                         <Button Content="新建频道" Margin="10,0,0,0" Click="OnCreateChannel"
                                 Style="{DynamicResource Button.Primary}" />
                         <Button Content="刷新列表" Margin="10,0,0,0" Click="OnReloadChannels"
@@ -197,16 +206,30 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- 加入频道 Section -->
+                    <!-- 加入频道 Section。两个框各压一颗标题：并排的两个空框不给字，用户分不清
+                         哪个填号码哪个填密钥；宽度与新建那边统一 320，节间距也统一成 12 -->
                     <TextBlock Text="加入频道" Style="{DynamicResource Text.H3}"
-                               Foreground="{DynamicResource Fg.Primary}" Margin="0,16,0,8" />
-                    <TextBlock Style="{DynamicResource Text.Label}" Margin="0,4,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource Fg.Primary}" Margin="0,24,0,8" />
+                    <TextBlock Style="{DynamicResource Text.Label}" Margin="0,0,0,12" TextWrapping="Wrap"
                                Text="填别人给你的频道号与密钥即可接收该频道的消息。密钥只用来确认号码写对了，它不是读取凭据；跨 Space 的频道号服务端一律回 404。"
                                Foreground="{DynamicResource Fg.Secondary}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="320" />
+                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="320" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldCaption}" Text="频道号" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource FieldCaption}" Text="密钥" />
+                        <TextBox Grid.Row="1" Grid.Column="0" x:Name="JoinNo" />
+                        <TextBox Grid.Row="1" Grid.Column="2" x:Name="JoinSecret" />
+                    </Grid>
                     <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                        <TextBox x:Name="JoinNo" Width="140" />
-                        <TextBox x:Name="JoinSecret" Width="240" Margin="10,0,0,0" />
-                        <Button Content="加入" Margin="10,0,0,0" Click="OnJoinChannel"
+                        <Button Content="加入" Click="OnJoinChannel"
                                 Style="{DynamicResource Button.Primary}" />
                         <Button Content="用选中频道号" Margin="10,0,0,0" Click="OnUseSelectedNo"
                                 Style="{DynamicResource Button.Accent}" />
@@ -231,8 +254,8 @@
 
                     <!-- 我的频道列表 -->
                     <TextBlock Text="我的频道" Style="{DynamicResource Text.H3}"
-                               Foreground="{DynamicResource Fg.Primary}" Margin="0,16,0,8" />
-                    <ListBox x:Name="ChannelList" Height="160" Margin="0,10,0,0"
+                               Foreground="{DynamicResource Fg.Primary}" Margin="0,24,0,8" />
+                    <ListBox x:Name="ChannelList" Height="160" Margin="0,8,0,0"
                              SelectionChanged="OnChannelSelected">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
