@@ -1321,16 +1321,24 @@ internal fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** 设置页的一个分组：标题 + 一张卡片，卡片内竖排若干行。heading 用 H2（设置页），其余页仍是小号灰字。 */
+/**
+ * 设置页的一个分组：标题 + 一张卡片，卡片内竖排若干行。heading 用 H2（设置页），其余页仍是小号灰字。
+ * trailing 挂在标题右侧，给「我的频道」这类"标题旁还有一个页级动作"的分组用。
+ */
 @Composable
 internal fun SettingsSection(title: String? = null, heading: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (title != null) Text(title,
-            style = if (heading) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.labelSmall,
-            color = if (heading) MaterialTheme.colorScheme.onSurface
-            else MaterialTheme.colorScheme.onSurfaceVariant)
+        if (title != null) Row(Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f),
+                style = if (heading) MaterialTheme.typography.headlineMedium
+                else MaterialTheme.typography.labelSmall,
+                color = if (heading) MaterialTheme.colorScheme.onSurface
+                else MaterialTheme.colorScheme.onSurfaceVariant)
+            trailing?.invoke()
+        }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)

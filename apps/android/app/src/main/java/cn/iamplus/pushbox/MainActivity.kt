@@ -550,6 +550,8 @@ private fun MainShell(identity: Identity,
     var openChannel by rememberSaveable { mutableStateOf<String?>(null) }
     var openSender by rememberSaveable { mutableStateOf<String?>(null) }
     var openFocus by rememberSaveable { mutableStateOf<String?>(null) }
+    // 「添加频道」弹层由顶栏的 + 触发；弹层本身在 ChannelsTab 里，状态放这儿让顶栏够得着
+    var channelSheet by rememberSaveable { mutableStateOf(false) }
     // null 是"还没读到第一帧"，与"一条会话都没有"必须分开：
     // 冷启动时把空列表当结果，列表页会先闪一屏"还没有会话"。
     val messagesVm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
@@ -623,6 +625,13 @@ private fun MainShell(identity: Identity,
                     // 顶栏读的是 SyncEngine 镜像进来的真实状态，不再写死"连接中"
                     Text(connLabel, style = MaterialTheme.typography.labelSmall, color = connColor)
                 }
+            }, actions = {
+                if (tab == 1) {
+                    IconButton(onClick = { channelSheet = true }) {
+                        Icon(Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.channel_add_title))
+                    }
+                }
             })
         }
     }, bottomBar = {
@@ -635,6 +644,8 @@ private fun MainShell(identity: Identity,
             selected = tab, onSelect = {
                 // 在二级页里再点一次当前分栏，回到该分栏的首页
                 if (it != tab || tab == 2) settingsPage = null
+                // 换个分栏就把「添加频道」弹层收掉：它只属于频道页的顶栏
+                if (it != 1) channelSheet = false
                 tab = it
             })
     }) { inset ->
@@ -649,7 +660,8 @@ private fun MainShell(identity: Identity,
                 0 -> MessagesTab(identity, conversationsState, content,
                     onOpen = { row, focus -> showConversation(ConversationTarget(row, focus)) },
                     onNavigateToChannels = { tab = 1 })
-                1 -> ChannelsTab(identity, content)
+                1 -> ChannelsTab(identity, content,
+                    addOpen = channelSheet, onAddOpenChange = { channelSheet = it })
                 else -> SettingsTab(identity, openSettingsPage,
                     onPage = { settingsPage = it?.name }, modifier = content, onLogout = onLogout)
             }

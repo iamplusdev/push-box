@@ -58,6 +58,8 @@
     <string name="recovery_code_body">它是找回全部历史与设备的唯一凭据，泄露等于任何人可读你的消息。抄下来再离开这一页。</string>
     <string name="recovery_code_confirm">我已抄好</string>
     <string name="channel_create">新建频道</string>
+    <string name="channel_add_title">添加频道</string>
+    <string name="channel_working">处理中…</string>
     <string name="channel_name">频道名称</string>
     <string name="channel_created">接入信息（密钥只显示这一次）</string>
     <string name="channel_curl_hint">把下面这行填进第三方软件即可推送：</string>
@@ -74,7 +76,7 @@
     <string name="channel_secret_missing">本机没有这份密钥：服务端只存哈希，明文只在创建/重置那一次出现。要可用密钥只能「重置密钥」，旧密钥即刻作废。</string>
     <string name="channel_flag_muted">静默</string>
     <string name="channel_loading">加载频道中…</string>
-    <string name="channel_none">还没有频道，点上方「新建频道」创建，或用频道号+密钥「加入频道」</string>
+    <string name="channel_none">还没有频道，点右上角「+」新建，或用频道号+密钥加入</string>
     <string name="channel_unnamed">未命名频道</string>
     <string name="channel_rotate">重置密钥</string>
     <string name="channel_max_level">提醒强度上限</string>

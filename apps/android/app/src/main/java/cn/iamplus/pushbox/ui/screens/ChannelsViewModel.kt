@@ -76,6 +76,12 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         _error.value = message
     }
 
+    /** 「添加频道」弹层每次打开都从干净状态开始：上一次的错误或「已接入」不该跟到这一次。 */
+    fun clearNotice() {
+        _error.value = null
+        _joinDone.value = false
+    }
+
     fun reload(identity: Identity) {
         viewModelScope.launch { refresh(identity) }
     }

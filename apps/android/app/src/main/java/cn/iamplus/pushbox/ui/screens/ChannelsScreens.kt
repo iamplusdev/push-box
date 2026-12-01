@@ -71,6 +71,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -167,14 +168,12 @@ import cn.iamplus.pushbox.ui.PushBoxTheme
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.R
 
-/** 频道页：自定义命名创建 + 加入频道（订阅）+ 频道列表 + 重置密钥。 */
+/** 频道页：我的频道列表为主，新建/加入放在顶栏「+」的弹层里。 */
 @Composable
-internal fun ChannelsTab(identity: Identity, modifier: Modifier) {
+internal fun ChannelsTab(identity: Identity, modifier: Modifier,
+    addOpen: Boolean, onAddOpenChange: (Boolean) -> Unit) {
     val app = App.get(LocalContext.current)
     val vm: ChannelsViewModel = viewModel(factory = ChannelsViewModel.factory(app))
-    val name by vm.name.collectAsState()
-    val joinNo by vm.joinNo.collectAsState()
-    val joinSecret by vm.joinSecret.collectAsState()
     val subscribeSecret by vm.subscribeSecret.collectAsState()
     val channels by vm.channels.collectAsState()
     val subscribedOnly by vm.subscribedOnly.collectAsState()
@@ -202,74 +201,23 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier) {
     // 每次切回这一页都重拉一次：别处的改动（PC/管理台）不该等到下次冷启才看见。
     LaunchedEffect(Unit) { vm.reload(identity) }
 
+    val scroll = rememberScrollState()
+    // 新建/接入成功后，一次性密钥那张卡在页面顶部：收起弹层时把页面滚回去，别让结果停在屏外
+    LaunchedEffect(issued) { if (issued != null) scroll.animateScrollTo(0) }
+
     Column(
-        modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 对齐 PC 频道面板（§8.4 W16）的五块：新建 / 接入信息 / 加入 / 接收范围 / 我的频道。
-        // 每块一张卡，操作收进每行的 ⋮ 里——以前 12 个按钮摊在一行上，一条频道能占满两屏。
-        SettingsSection(stringResource(R.string.channel_create)) {
-            OutlinedTextField(
-                value = name, onValueChange = { vm.name.value = it },
-                label = { Text(stringResource(R.string.channel_name_optional)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Button(enabled = !busy, modifier = Modifier.weight(1f),
-                    onClick = { vm.create(identity) }) {
-                    Text(stringResource(R.string.channel_create))
-                }
-                OutlinedButton(enabled = !busy, onClick = { vm.reload(identity) }) {
-                    Text(stringResource(R.string.channels_refresh))
-                }
-            }
-        }
-
         issued?.let { IssuedChannelCard(identity, it) }
 
-        // §5.2 加入频道：把这台设备登记进某个频道的接收集。号码与密钥都手输，
-        // 因为服务端只在同 Space 内校验它们成对（跨 Space 一律 404），本机不猜归属
-        SettingsSection(stringResource(R.string.channel_join_title)) {
-            Text(stringResource(R.string.channel_join_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(
-                value = joinNo, onValueChange = { vm.joinNo.value = it },
-                label = { Text(stringResource(R.string.channel_join_no_hint)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-            OutlinedTextField(
-                value = joinSecret, onValueChange = { vm.joinSecret.value = it },
-                label = { Text(stringResource(R.string.channel_join_secret_hint)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(),
-                onClick = { vm.join(identity, needBoth) }) {
-                Text(stringResource(R.string.channel_join_title))
-            }
-        }
-
-        SettingsSection(stringResource(R.string.channel_filter_only)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.channel_filter_only_desc),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = subscribedOnly, enabled = !busy,
-                    onCheckedChange = { want -> vm.setSubscribedOnly(identity, want) })
-            }
-            // 开着过滤却一个都没接入＝这台设备从此静默，这必须是用户自己选的结论，但要提前说出来
-            if (subscribedOnly && channels?.any { it.subscribed } != true) {
-                Text(stringResource(R.string.channel_filter_only_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error)
-            }
-        }
-
-        if (busy) Text(stringResource(R.string.channel_rotate_working))
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (joinDone) Text(doneTip, color = MaterialTheme.colorScheme.primary)
-
-        SettingsSection(stringResource(R.string.channel_list_title)) {
+        // 我的频道是这一页的主体：列表第一屏，刷新挂在组标题右侧，跟列表待在一起
+        SettingsSection(stringResource(R.string.channel_list_title),
+            trailing = {
+                TextButton(enabled = !busy, onClick = { vm.reload(identity) }) {
+                    Text(stringResource(R.string.channels_refresh))
+                }
+            }) {
             val list = channels
             when {
                 list == null -> Text(stringResource(R.string.channel_loading))
@@ -293,6 +241,35 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier) {
                 }
             }
         }
+
+        // 弹层开着时错误与进度在弹层里就近显示；页面这一行留给列表上的动作（重置/归档/退出接入）
+        if (!addOpen) {
+            if (busy) Text(stringResource(R.string.channel_working))
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (joinDone) Text(doneTip, color = MaterialTheme.colorScheme.primary)
+        }
+
+        SettingsSection(stringResource(R.string.channel_filter_only)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.channel_filter_only_desc),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                Switch(checked = subscribedOnly, enabled = !busy,
+                    onCheckedChange = { want -> vm.setSubscribedOnly(identity, want) })
+            }
+            // 开着过滤却一个都没接入＝这台设备从此静默，这必须是用户自己选的结论，但要提前说出来
+            if (subscribedOnly && channels?.any { it.subscribed } != true) {
+                Text(stringResource(R.string.channel_filter_only_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+
+    if (addOpen) {
+        ChannelAddSheet(identity, vm, needBoth, doneTip, onClose = { onAddOpenChange(false) })
     }
     archiveTarget?.let { t ->
         AlertDialog(
@@ -412,6 +389,104 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier) {
                     Text(stringResource(R.string.confirm_cancel))
                 }
             })
+    }
+}
+
+/**
+ * 顶栏「+」的弹层：新建与加入并排，页面上只留频道列表。
+ *
+ * 成功就自动收起并把结果交回页面：创建后顶部是一次性密钥卡，加入后是页面那行"已接入"；
+ * 失败留在弹层里，错误就挂在输入框下面，不用收起来再到页面上找。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChannelAddSheet(identity: Identity, vm: ChannelsViewModel,
+    needBoth: String, doneTip: String, onClose: () -> Unit) {
+    val name by vm.name.collectAsState()
+    val joinNo by vm.joinNo.collectAsState()
+    val joinSecret by vm.joinSecret.collectAsState()
+    val issued by vm.issued.collectAsState()
+    val busy by vm.busy.collectAsState()
+    val error by vm.error.collectAsState()
+    val joinDone by vm.joinDone.collectAsState()
+    // 只有亲眼见过这一次提交把 busy 置位，后面的成功才算到这次头上：
+    // issued/joinDone 都是残留状态，直接拿来当完成信号会把上一次的结果误收进来。
+    var submitting by remember { mutableStateOf(false) }
+    var sawBusy by remember { mutableStateOf(false) }
+    var issuedBefore by remember { mutableStateOf<PushBoxApi.Channel?>(null) }
+
+    LaunchedEffect(Unit) { vm.clearNotice() }
+    LaunchedEffect(busy, issued, joinDone) {
+        if (busy) { sawBusy = true; return@LaunchedEffect }
+        if (!submitting || !sawBusy) return@LaunchedEffect
+        if (issued != issuedBefore || joinDone) {
+            submitting = false
+            onClose()
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onClose) {
+        Column(Modifier.fillMaxWidth().imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.channel_add_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface)
+
+            Text(stringResource(R.string.channel_create),
+                style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = name, onValueChange = { vm.name.value = it },
+                label = { Text(stringResource(R.string.channel_name_optional)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                sawBusy = false
+                issuedBefore = issued
+                submitting = true
+                vm.create(identity)
+            }) { Text(stringResource(R.string.channel_create)) }
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+            // §5.2 加入频道：号码与密钥都手输，因为服务端只在同 Space 内校验它们成对（跨 Space 一律 404）
+            Text(stringResource(R.string.channel_join_title),
+                style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.channel_join_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(
+                value = joinNo, onValueChange = { vm.joinNo.value = it },
+                label = { Text(stringResource(R.string.channel_join_no_hint)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(
+                value = joinSecret, onValueChange = { vm.joinSecret.value = it },
+                label = { Text(stringResource(R.string.channel_join_secret_hint)) },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                sawBusy = false
+                submitting = true
+                vm.join(identity, needBoth)
+            }) { Text(stringResource(R.string.channel_join_title)) }
+
+            if (busy) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.channel_working),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            if (joinDone && !busy) {
+                Text(doneTip, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
 
