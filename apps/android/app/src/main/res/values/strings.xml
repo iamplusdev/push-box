@@ -377,6 +377,8 @@
     <string name="channel_join_desc">填别人给你的频道号与密钥即可接收该频道的消息。密钥只用来确认号码写对了，它不是读取凭据；跨 Space 的频道号服务端一律回 404。</string>
     <string name="channel_join_no_hint">频道号（8 位数字）</string>
     <string name="channel_join_secret_hint">频道密钥（32 位）</string>
+    <string name="secret_show">显示密钥</string>
+    <string name="secret_hide">隐藏密钥</string>
     <string name="channel_join_working">接入中…</string>
     <string name="channel_join_done">已接入，稍后该频道的消息会出现在会话列表</string>
     <string name="channel_join_needs_both">频道号和密钥都要填</string>

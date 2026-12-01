@@ -146,6 +146,8 @@ import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TopAppBar
@@ -157,6 +159,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -378,10 +382,8 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                 Column(Modifier.imePadding(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(t.channelNo)
-                    OutlinedTextField(
-                        value = subscribeSecret, onValueChange = { vm.subscribeSecret.value = it },
-                        label = { Text(stringResource(R.string.channel_join_secret_hint)) },
-                        singleLine = true)
+                    SecretField(subscribeSecret, { vm.subscribeSecret.value = it },
+                        stringResource(R.string.channel_join_secret_hint))
                 }
             },
             confirmButton = {
@@ -397,6 +399,28 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                 }
             })
     }
+}
+
+/** 密钥输入：默认遮挡，眼睛按钮临时看明文；键盘按密码类型走，不把按键跳出来。 */
+@Composable
+internal fun SecretField(value: String, onValueChange: (String) -> Unit, label: String,
+    modifier: Modifier = Modifier) {
+    var visible by rememberSaveable { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange,
+        label = { Text(label) },
+        modifier = modifier,
+        singleLine = true,
+        visualTransformation = if (visible) VisualTransformation.None
+        else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = stringResource(
+                        if (visible) R.string.secret_hide else R.string.secret_show))
+            }
+        })
 }
 
 /**
@@ -466,10 +490,9 @@ private fun ChannelAddSheet(identity: Identity, vm: ChannelsViewModel,
                 value = joinNo, onValueChange = { vm.joinNo.value = it },
                 label = { Text(stringResource(R.string.channel_join_no_hint)) },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
-            OutlinedTextField(
-                value = joinSecret, onValueChange = { vm.joinSecret.value = it },
-                label = { Text(stringResource(R.string.channel_join_secret_hint)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            SecretField(joinSecret, { vm.joinSecret.value = it },
+                stringResource(R.string.channel_join_secret_hint),
+                modifier = Modifier.fillMaxWidth())
             Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                 sawBusy = false
                 submitting = true
