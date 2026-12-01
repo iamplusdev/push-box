@@ -610,10 +610,12 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                             else R.string.empty_messages_hint))
                 }
             } else {
-                Box(Modifier.fillMaxSize()) {
+                // 大屏收口：消息列限宽居中，平板/横屏不把右侧半个屏幕晾着
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.widthIn(max = CONTENT_MAX_WIDTH)
+                            .fillMaxWidth().fillMaxHeight(),
                         contentPadding = PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -693,6 +695,9 @@ private const val FOCUS_HIGHLIGHT_MILLIS = 1_600L
 
 /** 距列表末尾不足两条就算"贴着底"：新消息可以跟随；再往上就是人在读历史，只报数不抢滚动。 */
 private const val NEAR_BOTTOM_ITEMS = 1
+
+/** 消息列的最大宽度：手机上看不出区别，平板上把内容收成一列读起来不费劲。 */
+private val CONTENT_MAX_WIDTH = 680.dp
 
 /** 长按气泡的操作面板：复制 / 删除（§7.3 长按气泡动作）。 */
 @Composable
