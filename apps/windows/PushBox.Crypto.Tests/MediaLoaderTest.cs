@@ -184,23 +184,71 @@ public sealed class MediaLoaderTest : IDisposable
     }
 
     [Fact]
-    public async Task AvatarsStayInMemoryBecauseTheServerOverwritesThem()
+    public async Task AFaceSurvivesARestartAndIsServedWithoutTheNetwork()
     {
-        // 头像对象按 (频道, 发送者) 覆盖写、token 不变，落盘等于把换掉的头像永久留在这台机器上
-        var handler = Images();
-        var loader = Loader(handler);
+        // 头像落盘时带上"取回来的时刻"。冷启动后第一屏不该全是首字母再一张张闪回来，
+        // 断网那一刻也不该掉回首字母——这张脸上一趟进程里就已经取回来了
+        var warm = Loader(Images(), _dir);
+        await warm.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken);
 
-        var first = await loader.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken);
-        await loader.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken);
+        // 同一个目录、新进程（新内存）、网络是死的：磁盘那份直接接上，一次请求都不发
+        var offline = Loader(new ThrowingHandler(new HttpRequestException("no route to host")), _dir);
+        var shown = await offline.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken);
 
-        Assert.Equal(MediaState.Ready, first.State);
-        Assert.Single(handler.Requests);
-        // 目录里一个对象都没落下：头像只在内存里待着
-        Assert.Empty(Directory.EnumerateFiles(_dir, "*.img"));
+        Assert.Equal(MediaState.Ready, shown.State);
+        Assert.Equal(Png(32), shown.Bytes);
+    }
 
-        // 换一个新进程（同目录、新内存）就该重新取一次，这样换掉的头像不会一直显示老的
-        var restarted = Loader(Images(), _dir);
-        Assert.Equal(MediaState.Ready, (await restarted.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken)).State);
+    [Fact]
+    public async Task ABootDiskFaceOlderThanTheWindowIsPaintedAndThenChecked()
+    {
+        // 磁盘上那份的时刻要接进 TTL：重启不等于"刚拿到"，否则换掉的脸会借每一次重启续命。
+        // 但过期只触发复核，不触发"空着等网络"——先画旧脸
+        var warm = Loader(new Scripted(_ => Reply(Png(32), "image/png")), new FakeClock(Stamp));
+        await warm.AvatarAsync(Device(), "/api/v1/avatars/" + AvatarToken);
+
+        var handler = new Scripted(_ => Reply(Png(64), "image/png"));
+        var restarted = Loader(handler, new FakeClock(Stamp.AddMinutes(11)));
+        var invalidated = new List<string>();
+        restarted.AvatarInvalidated += invalidated.Add;
+        var avatar = "/api/v1/avatars/" + AvatarToken;
+
+        var shown = await restarted.AvatarAsync(Device(), avatar);
+        Assert.Equal(Png(32), shown.Bytes);
+
+        await Until(() => handler.Count >= 1, "重启后过期的头像没起复核");
+        await Until(() => invalidated.Count > 0, "复核回来的新脸没通知画着它的格子");
+        Assert.Equal(Png(64), (await restarted.AvatarAsync(Device(), avatar)).Bytes);
+    }
+
+    [Fact]
+    public async Task InvalidatingAFaceAlsoDropsTheDiskCopy()
+    {
+        // 服务端覆盖写了头像：只清内存的话，下次冷启动磁盘上那张旧脸又回来了
+        var warm = Loader(Images(), _dir);
+        var avatar = "/api/v1/avatars/" + AvatarToken;
+        await warm.AvatarAsync(Device(), avatar);
+
+        Assert.True(warm.InvalidateAvatar(avatar, Stamp));
+
+        // 新进程 + 死网络：磁盘那份也不该还在，否则这一格会一直画着换掉之前的脸
+        var restarted = Loader(new ThrowingHandler(new HttpRequestException("offline")), _dir);
+        var shown = await restarted.AvatarAsync(Device(), avatar);
+        Assert.Equal(MediaState.NetworkError, shown.State);
+    }
+
+    [Fact]
+    public async Task TheToastCanTakeTheFaceOffDiskWithoutTheNetwork()
+    {
+        // 通知这条路只能同步拿字节（系统进程读不到本进程内存，也没有等网络的位置）：
+        // CachedAvatar 是它唯一能用的入口，冷启动后第一次通知也要带得上一张脸
+        var warm = Loader(Images(), _dir);
+        var avatar = "/api/v1/avatars/" + AvatarToken;
+        await warm.AvatarAsync(Device(), avatar);
+
+        var offline = Loader(new ThrowingHandler(new HttpRequestException("offline")), _dir);
+        Assert.Equal(Png(32), offline.CachedAvatar(AvatarToken));
+        Assert.Null(offline.CachedAvatar(OtherToken));
     }
 
     [Fact]
@@ -305,18 +353,24 @@ public sealed class MediaLoaderTest : IDisposable
     }
 
     [Fact]
-    public async Task ARefusedAvatarIsNotRememberedForTheNextCellThatAsks()
+    public async Task ARefusedFaceIsNotAskedAgainWithinTheMinute()
     {
-        // 名册只管"同时在飞的"：滚出屏幕再滚回来、点那次重试，都还得能真的再问一次
-        var handler = new FakeHandler(_ => Support.Reply(HttpStatusCode.NotFound,
+        // 会话列表每来一条消息就重画一遍：不压这一下，一个没头像的发送者会按重画次数反反复复敲 404。
+        // 反过来也不行——头像可能是转存晚了一步，所以压一分钟就放行，等下一次重画/前台激活再去问
+        var clock = new FakeClock(Stamp);
+        var handler = new Scripted(_ => Support.Reply(HttpStatusCode.NotFound,
             Support.ErrorBody("not_found", "avatar")));
-        var loader = Loader(handler);
+        var loader = Loader(handler, clock);
         var avatar = "/api/v1/avatars/" + AvatarToken;
 
         Assert.Equal(MediaState.Missing, (await loader.AvatarAsync(Device(), avatar)).State);
         Assert.Equal(MediaState.Missing, (await loader.AvatarAsync(Device(), avatar)).State);
+        Assert.Equal(1, handler.Count);
 
-        Assert.Equal(2, handler.Requests.Count);
+        // 一分钟过去：还是得真的再问一次，否则"转存晚了一步"那张脸永远补不上
+        clock.JumpTo(Stamp.AddMinutes(2));
+        Assert.Equal(MediaState.Missing, (await loader.AvatarAsync(Device(), avatar)).State);
+        Assert.Equal(2, handler.Count);
     }
 
     // ---- 头像 TTL 复核：过期先画旧的，后台再核对一次 --------------------------------------------

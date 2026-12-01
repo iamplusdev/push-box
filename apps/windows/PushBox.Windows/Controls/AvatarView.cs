@@ -105,6 +105,10 @@ public sealed class AvatarBox : Grid
     /// <summary>这一格上一次开画时那个 token 的代数。与当前代数对不上就是"画着换掉之前那张脸"。</summary>
     private int _paintedRevision;
 
+    /// <summary>挂过 <see cref="Window.Activated"/> 的那扇窗：卸载时要摘掉它，虚拟化换来换去的格子
+    /// 不能把整页的事件表越挂越长。</summary>
+    private Window? _hookedWindow;
+
     public AvatarBox()
     {
         // 订阅跟着可视树的进出走：会话列表每次重画都换一批格子，构造函数里订阅而不在这里退订，
@@ -115,6 +119,15 @@ public sealed class AvatarBox : Grid
             Invalidated += OnInvalidated;
             ThemeManager.Changed -= OnThemeChanged;
             ThemeManager.Changed += OnThemeChanged;
+            // 窗口重新回到前台时再看一眼这张脸过期没有：用户切回来正是"可能换了头像"的时机，
+            // 而屏上这些格子不会自己重画。只问不画——复核回来字节没变就不打扰任何控件
+            var window = Window.GetWindow(this);
+            if (window != null && !ReferenceEquals(window, _hookedWindow))
+            {
+                UnhookWindow();
+                _hookedWindow = window;
+                window.Activated += OnWindowActivated;
+            }
             // 出去那一趟错过的广播在这儿补：气泡树在 <c>BubbleCache</c> 里躺着的时候是退订状态，
             // 回屏时 Token 没变、依赖属性回调不来，只有这一个时机还能救那一格
             if (RevisionOf((Token ?? string.Empty).Trim()) != _paintedRevision) Render();
@@ -123,7 +136,36 @@ public sealed class AvatarBox : Grid
         {
             Invalidated -= OnInvalidated;
             ThemeManager.Changed -= OnThemeChanged;
+            UnhookWindow();
         };
+    }
+
+    private void UnhookWindow()
+    {
+        if (_hookedWindow == null) return;
+        _hookedWindow.Activated -= OnWindowActivated;
+        _hookedWindow = null;
+    }
+
+    /// <summary>前台激活这一刻替这一格问一声缓存：过期的会顺手起一次后台复核（节流在 <see cref="MediaLoader"/> 里），
+    /// 上一轮"没有这张脸"的负缓存也在这儿有机会放行。走的是取字节那条链，命中内存时一次网络都不碰。</summary>
+    private void OnWindowActivated(object? sender, EventArgs e)
+    {
+        var token = (Token ?? string.Empty).Trim();
+        if (token.Length == 0 || Loader == null) return;
+        _ = PeekAsync(token);
+    }
+
+    private static async Task PeekAsync(string token)
+    {
+        try
+        {
+            await Loader!(token).ConfigureAwait(true);
+        }
+        catch (Exception)
+        {
+            // 看一眼而已：取不到就维持屏上这一份
+        }
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -76,8 +77,14 @@ public sealed class MediaLoader
     /// </summary>
     public static readonly TimeSpan AvatarRevalidateInterval = TimeSpan.FromMinutes(10);
 
+    /// <summary>服务端明说"这个人没有头像"（404 hint=avatar）之后，一分钟内同一张脸不再去问。
+    /// 会话列表每来一条消息就重画一遍，没有这一格的话，一个没头像的发送者会按重画次数反反复复敲 404；
+    /// 反过来也不行——头像可能是转存晚了一步，所以压一分钟就放行，等下一次重画/前台激活再去问。</summary>
+    public static readonly TimeSpan AvatarMissingRetryInterval = TimeSpan.FromMinutes(1);
+
     private readonly DeviceClient _client;
     private readonly MediaCache _cache;
+    private readonly AvatarStore _avatars;
 
     /// <summary>用例要把时间拨过去：真等十分钟没法跑，而这一档的语义就是"过没过"。</summary>
     private readonly Func<DateTimeOffset> _now;
@@ -90,6 +97,10 @@ public sealed class MediaLoader
     private readonly Dictionary<string, long> _avatarLanded = new(StringComparer.Ordinal);
 
     private readonly object _signalGate = new();
+
+    /// <summary>服务端说过"没有这张脸"的 token → 负缓存到期时刻（UTC ticks）。
+    /// 只在本来就没有字节可画时才查它：有旧字节的情况走 TTL 复核，不回 404 上。</summary>
+    private readonly Dictionary<string, long> _avatarMissingUntil = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 正在飞的头像：<c>token → 那一次取图</c>。头像一格一次重画就敲一次取图，而一屏十二格是同一个人
@@ -104,12 +115,14 @@ public sealed class MediaLoader
     public event Action<string>? AvatarInvalidated;
 
     public MediaLoader(DeviceClient? client = null, MediaCache? cache = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null, AvatarStore? avatars = null)
     {
         _client = client ?? new DeviceClient();
         _cache = cache ?? new MediaCache();
         // 匿名函数不能直接放在 ?? 右边，得包一层括号
         _now = clock ?? (static () => DateTimeOffset.UtcNow);
+        // 落盘层跟着媒体缓存走：用例把缓存指到临时目录，头像也就落在临时目录里
+        _avatars = avatars ?? new AvatarStore(Path.Combine(_cache.DirectoryPath, "avatars"));
     }
 
     public MediaCache Cache => _cache;
@@ -146,6 +159,21 @@ public sealed class MediaLoader
         if (token == null) return Task.FromResult(new MediaAsset(MediaState.NoSource));
 
         var key = AvatarKey(token);
+        if (_cache.Get(key) is not { Length: > 0 })
+        {
+            if (_avatars.Get(token) is { } disk)
+            {
+                // 冷启动/换会话的第一格：磁盘上那张脸先接回内存，TTL 从"上次真正拿到"算起，
+                // 而不是从"这次读到"算起——否则每重启一次就等于把过期期限往后推一格
+                _cache.Put(key, disk.Bytes, false);
+                SeedLanded(token, disk.Landed);
+            }
+            else if (IsKnownMissing(token))
+            {
+                return Task.FromResult(new MediaAsset(MediaState.Missing));
+            }
+        }
+
         if (ServeStaleAndRevalidate(identity, token, key) is { } stale) return Task.FromResult(stale);
         TaskCompletionSource<MediaAsset> gate;
         lock (_flightGate)
@@ -162,7 +190,8 @@ public sealed class MediaLoader
 
     /// <summary>这一枪落地：把结果交给所有等同一张脸的格子，再把这一格从名册上摘掉。
     /// 名册只管"同时在飞的"，不留失败结果——所以点重试、以及下一次打开会话都还会真的回源一次。
-    /// <c>persist: false</c> 是第 27 条那条：头像对象按 (频道, 发送者) 覆盖写，落盘等于把换掉的头像永久留在本机。</summary>
+    /// <c>persist: false</c>：头像在媒体缓存里只进内存，落盘那份交给 <see cref="AvatarStore"/>——
+    /// 那边带"取回来的时刻"，进程重启后过期判断还能接着算。</summary>
     private async Task Land(TaskCompletionSource<MediaAsset> gate, string key, DeviceIdentity identity,
         string token, CancellationToken ct)
     {
@@ -171,6 +200,8 @@ public sealed class MediaLoader
             var asset = await LoadAsync(key, false,
                 inner => _client.AvatarAsync(identity, token, inner), ct,
                 landed: () => MarkLanded(token)).ConfigureAwait(false);
+            if (asset.State == MediaState.Ready && asset.HasBytes) Persist(token, asset.Bytes!);
+            else if (asset.State == MediaState.Missing) RememberMissing(token);
             gate.TrySetResult(asset);
         }
         catch (Exception e)
@@ -231,6 +262,7 @@ public sealed class MediaLoader
         {
             case MediaState.Ready when fresh.HasBytes:
                 _cache.Put(key, fresh.Bytes!, false);
+                Persist(token, fresh.Bytes!);
                 if (!fresh.Bytes!.SequenceEqual(served)) AvatarInvalidated?.Invoke(token);
                 return;
             case MediaState.Pending or MediaState.NetworkError:
@@ -239,6 +271,8 @@ public sealed class MediaLoader
                 // 服务端明说这张脸不会再有了（failed/deleted/purged/missing）：缓存里那份是过期的脸，
                 // 留着只会让人一直看到换掉之前的头像
                 _cache.Evict(key);
+                _avatars.Evict(token);
+                if (fresh.State == MediaState.Missing) RememberMissing(token);
                 AvatarInvalidated?.Invoke(token);
                 return;
         }
@@ -250,6 +284,45 @@ public sealed class MediaLoader
     {
         lock (_signalGate) _avatarLanded[token] = _now().UtcTicks;
     }
+
+    /// <summary>磁盘上那份头像的时刻接进本进程的 TTL 表：过期判断接着上次真正拿到的时间算。</summary>
+    private void SeedLanded(string token, DateTimeOffset landed)
+    {
+        lock (_signalGate) _avatarLanded[token] = landed.UtcTicks;
+    }
+
+    /// <summary>真拿到字节了才落盘：token 恒定，服务端覆盖写的"换没换"只能靠那枚时间戳兜住。</summary>
+    private void Persist(string token, byte[] bytes)
+    {
+        _avatars.Put(token, bytes, _now());
+        lock (_signalGate) _avatarMissingUntil.Remove(token);
+    }
+
+    /// <summary>服务端说没有这张脸：压一分钟，期间同一 token 的格子不再回源。</summary>
+    private void RememberMissing(string token)
+    {
+        lock (_signalGate)
+            _avatarMissingUntil[token] = _now().UtcTicks + AvatarMissingRetryInterval.Ticks;
+    }
+
+    private bool IsKnownMissing(string token)
+    {
+        var stamp = _now().UtcTicks;
+        lock (_signalGate)
+        {
+            if (!_avatarMissingUntil.TryGetValue(token, out var until)) return false;
+            if (until > stamp) return true;
+            _avatarMissingUntil.Remove(token);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 通知这条路只能同步拿字节（系统进程读不到本进程内存，也没有等网络的位置）：
+    /// 内存命中就交内存，否则交磁盘上那一份。两处都没有则返回 null，这发通知不带图。
+    /// </summary>
+    public byte[]? CachedAvatar(string token) =>
+        _cache.Get(AvatarKey(token)) ?? _avatars.Get(token)?.Bytes;
 
     /// <summary>
     /// 这一帧带了 <c>sender_avatar</c>：服务端现在有这个人的头像，而本地缓存里那份可能就是换掉之前那张。
@@ -280,6 +353,8 @@ public sealed class MediaLoader
         }
 
         _cache.Evict(AvatarKey(token));
+        _avatars.Evict(token);
+        lock (_signalGate) _avatarMissingUntil.Remove(token);
         AvatarInvalidated?.Invoke(token);
         return true;
     }

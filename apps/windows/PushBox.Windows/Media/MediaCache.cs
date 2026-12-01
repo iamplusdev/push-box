@@ -92,8 +92,10 @@ public sealed class MediaCache
     }
 
     /// <summary>
-    /// 写缓存。<paramref name="persist"/> = false 只进内存：头像对象是按 (频道, 发送者)<b>覆盖写</b>的
-    /// （§4.5），token 不变而字节会变，落盘等于把换掉的头像留在本机磁盘上再也等不到更新。
+    /// 写缓存。<paramref name="persist"/> = false 只进内存。头像走这条：它的落盘副本由
+    /// <see cref="AvatarStore"/> 单独管（字节 + 取回来的时刻），因为头像按 (频道, 发送者)<b>覆盖写</b>、
+    /// token 不变，光有字节没有时刻就没法判"这张脸该复核了没有"。
+    /// 图片则内容不可变（消息 id 定住），落盘直接用文件名，才走这里。
     /// </summary>
     public void Put(string key, byte[] bytes, bool persist = true)
     {

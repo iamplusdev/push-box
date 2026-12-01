@@ -189,7 +189,8 @@ public sealed class ToastNotifier : INotifier
         var token = DeviceClient.AvatarTokenOf(message.SenderAvatar);
         if (token == null) return null;
 
-        var cached = _media.Cache.Get(MediaLoader.AvatarKey(token));
+        // 内存没有就问磁盘：头像已经落盘，冷启动后的第一发通知也能带上那张脸
+        var cached = _media.CachedAvatar(token);
         if (cached != null) return ToastAvatar.Stage(_avatarBaseDir, token, cached);
 
         var loader = _media;
