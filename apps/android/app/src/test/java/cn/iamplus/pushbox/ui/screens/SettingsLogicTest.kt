@@ -51,6 +51,23 @@ class SettingsLogicTest {
         assertFalse("装包又挂回组合级 scope：旋转会把它取消在半路", dialog.contains("scope.launch"))
     }
 
+    @Test
+    fun settingsKeepOneSelectionLanguageAndWholeRowSwitches() {
+        val settings = sources().first { it.contains("internal fun SettingsSection(") }
+        val section = region("SettingsSection")
+        assertTrue("组头回到 13sp 灰字", section.contains("MaterialTheme.typography.bodySmall"))
+        assertFalse("组头不再用 18sp 粗体抢行内标题的层级", section.contains("headlineMedium"))
+        assertFalse("多选一只保留一种 chip：不再混用 Material 的 FilterChip",
+            settings.contains("FilterChip("))
+        assertFalse("勾选行式选择已并入 chip 行", settings.contains("\"✓\""))
+        assertFalse("分隔线不再叠一层 8dp：行内已经有 8dp 上下留白",
+            settings.contains("HorizontalDivider(Modifier.padding"))
+        val switchRow = region("SwitchRow")
+        assertTrue("开关行整行可点", switchRow.contains("toggleable("))
+        assertTrue("开关交出回调交给整行处理，避免一次点击切换两遍",
+            switchRow.contains("onCheckedChange = null"))
+    }
+
     /** 工作目录可能是 app 模块（Gradle 默认），也可能是仓库根（IDE 直接跑），两处都试一遍。 */
     private fun sources(): List<String> {
         val root = listOf(

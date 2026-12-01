@@ -101,6 +101,7 @@
     <string name="section_server">服务器</string>
     <string name="section_device">设备信息</string>
     <string name="section_appearance">外观</string>
+    <string name="appearance_theme">主题</string>
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>

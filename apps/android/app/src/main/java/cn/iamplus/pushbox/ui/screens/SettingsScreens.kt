@@ -36,13 +36,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -51,7 +50,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,9 +65,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -139,11 +135,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Hub
@@ -253,15 +247,15 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
     }
 
     SettingsPageColumn(modifier) {
-        SettingsSection(stringResource(R.string.section_connection), heading = true) {
+        SettingsSection(stringResource(R.string.section_connection)) {
             // 连接状态本身顶栏一直挂着，这里只放它在设置页里才有意义的两项
             InfoRow(stringResource(R.string.current_server), identity.baseUrl.ifBlank { "-" })
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             GuideRow(stringResource(R.string.settings_page_connect),
                 stringResource(R.string.settings_entry_connect_desc)) { onPage(SettingsPage.Connect) }
         }
 
-        SettingsSection(stringResource(R.string.section_notification), heading = true) {
+        SettingsSection(stringResource(R.string.section_notification)) {
             SwitchRow(stringResource(R.string.notif_new_message),
                 stringResource(R.string.notif_new_message_desc), notif) {
                 app.notificationsEnabled.value = it
@@ -270,12 +264,12 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
             // 应用内这个开关只管"要不要发"，Android 13+ 上面还压着一道系统级权限：
             // 权限被拒（尤其是勾了"不再询问"）时消息照样入库但永不出通知，所以长期入口挂在这儿。
             NotifyPermissionRow()
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             SwitchRow(stringResource(R.string.notif_lock_screen_title),
                 stringResource(R.string.notif_lock_screen_desc), lockContent) {
                 app.setLockScreenContent(it)
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             // §7.4 静默时段：窗口内非 error 消息只静默入通知栏，不响铃不横幅
             SwitchRow(stringResource(R.string.notif_quiet_title),
                 stringResource(R.string.notif_quiet_desc), quietOn) {
@@ -297,23 +291,29 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             GuideRow(stringResource(R.string.settings_page_notify),
                 stringResource(R.string.settings_entry_notify_desc)) { onPage(SettingsPage.Notify) }
         }
 
-        SettingsSection(stringResource(R.string.section_appearance), heading = true) {
-            ThemeOption(stringResource(R.string.theme_system), themeMode == "system") {
-                app.setThemeMode("system")
-            }
-            ThemeOption(stringResource(R.string.theme_light), themeMode == "light") {
-                app.setThemeMode("light")
-            }
-            ThemeOption(stringResource(R.string.theme_dark), themeMode == "dark") {
-                app.setThemeMode("dark")
+        SettingsSection(stringResource(R.string.section_appearance)) {
+            // 主题/字号/摘要行数都是"多选一"，统一用同一种 chip：勾选行与两种 Material chip
+            // 并排时，用户分不清哪个是能点的
+            Text(stringResource(R.string.appearance_theme),
+                style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                ChoiceChip(stringResource(R.string.theme_system), themeMode == "system") {
+                    app.setThemeMode("system")
+                }
+                ChoiceChip(stringResource(R.string.theme_light), themeMode == "light") {
+                    app.setThemeMode("light")
+                }
+                ChoiceChip(stringResource(R.string.theme_dark), themeMode == "dark") {
+                    app.setThemeMode("dark")
+                }
             }
             // §7.4 字号：small/normal/large，即时生效，只缩放文字
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             Text(stringResource(R.string.appearance_font_scale),
                 style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -328,7 +328,7 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
                 }
             }
             // §7.4 摘要行数：会话列表摘要 1 / 2 行
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             Text(stringResource(R.string.appearance_summary_lines),
                 style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -341,24 +341,24 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
             }
         }
 
-        SettingsSection(stringResource(R.string.section_data), heading = true) {
+        SettingsSection(stringResource(R.string.section_data)) {
             InfoRow(stringResource(R.string.data_local_count_label),
                 if (localCount < 0) "-" else localCount.toString())
             InfoRow(stringResource(R.string.data_local_size_label),
                 if (storageBytes < 0L) "-"
                 else android.text.format.Formatter.formatShortFileSize(context, storageBytes))
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             GuideRow(stringResource(R.string.settings_page_data),
                 stringResource(R.string.settings_entry_data_desc)) { onPage(SettingsPage.Data) }
         }
 
-        SettingsSection(stringResource(R.string.section_more), heading = true) {
+        SettingsSection(stringResource(R.string.section_more)) {
             GuideRow(stringResource(R.string.section_app_lock),
                 stringResource(R.string.settings_entry_security_desc)) { onPage(SettingsPage.Security) }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             GuideRow(stringResource(R.string.section_keepalive),
                 stringResource(R.string.settings_entry_keepalive_desc)) { onPage(SettingsPage.KeepAlive) }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             GuideRow(stringResource(R.string.settings_page_about),
                 stringResource(R.string.settings_entry_about_desc)) { onPage(SettingsPage.About) }
         }
@@ -399,7 +399,7 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
     }
 
     SettingsPageColumn(modifier) {
-        SettingsSection(stringResource(R.string.section_server), heading = true) {
+        SettingsSection(stringResource(R.string.section_server)) {
             InfoRow(stringResource(R.string.current_server), identity.baseUrl.ifBlank { "-" })
             TextButton(enabled = !showConfirm, onClick = { showConfirm = true }) {
                 Text(stringResource(R.string.change_server))
@@ -409,7 +409,7 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
-        SettingsSection(stringResource(R.string.section_device), heading = true) {
+        SettingsSection(stringResource(R.string.section_device)) {
             InfoRow(stringResource(R.string.device_name_label), Build.MODEL ?: "-")
             CopyableField(stringResource(R.string.device_id_label), identity.deviceId)
             // 换过恢复码的话以存储里那份为准：identity 是本页进来那一刻的快照
@@ -426,7 +426,7 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
         }
 
         // §5.2/D26 设备与同步：列出本空间全部设备，可远程吊销他端（作废 token + 踢下线）
-        SettingsSection(stringResource(R.string.section_devices), heading = true) {
+        SettingsSection(stringResource(R.string.section_devices)) {
             devicesError?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error)
@@ -511,25 +511,20 @@ internal fun SettingsNotifyPage(identity: Identity, vm: SettingsViewModel, modif
     var showChannelNotify by remember { mutableStateOf(false) }
 
     SettingsPageColumn(modifier) {
-        SettingsSection(stringResource(R.string.section_notification), heading = true) {
+        SettingsSection(stringResource(R.string.section_notification)) {
             Text(stringResource(R.string.notif_importance_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
                     "high" to R.string.notif_importance_high,
                     "default" to R.string.notif_importance_default,
                     "low" to R.string.notif_importance_low,
                 ).forEach { (level, label) ->
-                    val selected = importance == level
-                    FilterChip(selected = selected,
-                        onClick = { app.setDefaultImportance(level) },
-                        label = { Text(stringResource(label)) },
-                        leadingIcon = if (selected) {
-                            { Icon(Icons.Filled.Check, null, Modifier.size(18.dp)) }
-                        } else null)
+                    ChoiceChip(stringResource(label), selected = importance == level) {
+                        app.setDefaultImportance(level)
+                    }
                 }
             }
         }
@@ -540,13 +535,13 @@ internal fun SettingsNotifyPage(identity: Identity, vm: SettingsViewModel, modif
                 stringResource(R.string.notif_manage_entry_desc)) { showChannelNotify = true }
         }
 
-        SettingsSection(stringResource(R.string.notif_detail_title), heading = true) {
+        SettingsSection(stringResource(R.string.notif_detail_title)) {
             Text(stringResource(R.string.notif_lock_screen_title),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.notif_lock_screen_detail),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             Text(stringResource(R.string.notif_quiet_title),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.notif_quiet_detail),
@@ -579,7 +574,7 @@ internal fun SettingsSecurityPage(modifier: Modifier) {
                 lockDialog = if (it) "enable" else "disable"
             }
             if (appLock) {
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                HorizontalDivider()
                 SwitchRow(stringResource(R.string.app_lock_biometric_enable),
                     if (canBiometric) stringResource(R.string.app_lock_biometric_desc)
                     else stringResource(R.string.app_lock_biometric_unavailable),
@@ -604,12 +599,12 @@ internal fun SettingsKeepAlivePage(modifier: Modifier) {
         SettingsSection {
             KeepAliveBatteryRow()
             // §7.2 极致省电轮询模式：关掉常驻长连接，改 WorkManager 周期补拉，省电但消息会延迟
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             SwitchRow(stringResource(R.string.keepalive_polling),
                 stringResource(R.string.keepalive_polling_desc), polling) {
                 app.setPollingMode(it)
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             ActionRow(stringResource(R.string.keepalive_notification),
                 stringResource(R.string.keepalive_notification_desc),
                 stringResource(R.string.keepalive_request)) {
@@ -627,7 +622,7 @@ internal fun SettingsKeepAlivePage(modifier: Modifier) {
                     }
                 }
             }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             ActionRow(stringResource(R.string.keepalive_autostart),
                 stringResource(R.string.keepalive_autostart_desc),
                 stringResource(R.string.keepalive_request)) {
@@ -652,18 +647,18 @@ internal fun SettingsDataPage(vm: SettingsViewModel, modifier: Modifier) {
     }
 
     SettingsPageColumn(modifier) {
-        SettingsSection(stringResource(R.string.data_section_clear), heading = true) {
+        SettingsSection(stringResource(R.string.data_section_clear)) {
             ActionRow(stringResource(R.string.data_clear),
                 stringResource(R.string.data_clear_desc),
                 stringResource(R.string.data_clear_action), danger = true) { showClear = true }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             // §7.4 只清已读消息关联的图片磁盘缓存，不动未读消息图片、不动消息本体与身份
             ActionRow(stringResource(R.string.data_clear_media),
                 stringResource(R.string.data_clear_media_desc),
                 stringResource(R.string.data_clear_action), danger = true) { showClearMedia = true }
         }
 
-        SettingsSection(stringResource(R.string.data_section_export), heading = true) {
+        SettingsSection(stringResource(R.string.data_section_export)) {
             // §7.3 导出为 JSON：SAF 新建文档，用户挑位置，避免"存储权限"这套老模型。
             // 结果回调在 MainActivity 层注册（见 exportLauncher），relock 也不会丢结果，故这里只触发。
             ActionRow(stringResource(R.string.data_export),
@@ -719,14 +714,14 @@ internal fun SettingsAboutPage(vm: SettingsViewModel, modifier: Modifier) {
     var apiOpen by rememberSaveable { mutableStateOf(false) }
 
     SettingsPageColumn(modifier) {
-        SettingsSection(stringResource(R.string.section_about), heading = true) {
+        SettingsSection(stringResource(R.string.section_about)) {
             val versionName = remember { cn.iamplus.pushbox.net.UpdateApi.currentVersion(context).versionName }
             InfoRow(stringResource(R.string.app_name), versionName)
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            HorizontalDivider()
             UpdateControls(context, app, vm)
         }
 
-        SettingsSection(stringResource(R.string.about_api_doc_title), heading = true) {
+        SettingsSection(stringResource(R.string.about_api_doc_title)) {
             Row(Modifier.fillMaxWidth().clickable { apiOpen = !apiOpen }
                 .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -745,7 +740,7 @@ internal fun SettingsAboutPage(vm: SettingsViewModel, modifier: Modifier) {
             }
         }
 
-        SettingsSection(stringResource(R.string.about_log_title), heading = true) {
+        SettingsSection(stringResource(R.string.about_log_title)) {
             Text(stringResource(R.string.about_log_desensitized),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1236,14 +1231,19 @@ internal suspend fun exportJson(app: App, context: android.content.Context,
 @Composable
 internal fun SwitchRow(title: String, desc: String, checked: Boolean,
     enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    // 整行可切换：开关本身交出回调（onCheckedChange = null），由行统一处理，
+    // 点标题/说明和点滑块是同一个动作，也不会一次点击触发两遍
+    Row(Modifier.fillMaxWidth()
+        .toggleable(value = checked, enabled = enabled, role = Role.Switch,
+            onValueChange = onCheckedChange)
+        .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(desc, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
 
@@ -1284,20 +1284,6 @@ internal fun ActionRow(title: String, desc: String, action: String,
     }
 }
 
-/** 主题选择行：标题 + 选中态勾选。整行可点，高度按 48dp 最小触控目标兜住。 */
-@Composable
-internal fun ThemeOption(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick)
-        .heightIn(min = 48.dp).padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        if (selected) {
-            Text("✓", color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.titleMedium)
-        }
-    }
-}
-
 /** §7.4 外观分段选择：字号 / 摘要行数一行可摆多个，选中项用主色描边填充。 */
 @Composable
 internal fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -1322,21 +1308,20 @@ internal fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * 设置页的一个分组：标题 + 一张卡片，卡片内竖排若干行。heading 用 H2（设置页），其余页仍是小号灰字。
+ * 设置页的一个分组：标题 + 一张卡片，卡片内竖排若干行。
+ * 组头统一 13sp 灰字——它是"这一组叫什么"，不是页标题，比行内 16sp 更重会先把视线吸走。
  * trailing 挂在标题右侧，给「我的频道」这类"标题旁还有一个页级动作"的分组用。
  */
 @Composable
-internal fun SettingsSection(title: String? = null, heading: Boolean = false,
+internal fun SettingsSection(title: String? = null,
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (title != null) Row(Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f),
-                style = if (heading) MaterialTheme.typography.headlineMedium
-                else MaterialTheme.typography.labelSmall,
-                color = if (heading) MaterialTheme.colorScheme.onSurface
-                else MaterialTheme.colorScheme.onSurfaceVariant)
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             trailing?.invoke()
         }
         Card(Modifier.fillMaxWidth()) {
