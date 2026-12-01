@@ -55,6 +55,8 @@ class A11ySourceTest {
             bar.contains("selectable(selected = active, role = Role.Tab"))
         assertFalse("底栏又用回了 clickable：选中态对读屏不可见", bar.contains(".clickable { onSelect"))
         assertTrue("底栏每一格应带读屏标签", strings.contains("""<string name="tab_messages">"""))
+        // 消息 tab 的未读总数与列表红点同一口径：界面写 99+，读屏报真实条数
+        assertTrue("消息 tab 的未读总数没有读屏文案", bar.contains("R.string.conv_unread_count"))
     }
 
     @Test

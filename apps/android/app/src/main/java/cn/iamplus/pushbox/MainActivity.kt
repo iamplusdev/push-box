@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -639,7 +640,8 @@ private fun MainShell(identity: Identity,
         // 接入是日常操作，§7.4 D17 把它收进「我的 → 接入」等于每次点两层。
         // 现在拆成 消息 / 频道 / 设置：频道页只管接入这件事，设置页不再夹频道 CRUD。
         PushBoxBottomBar(listOf(
-            BottomTab(stringResource(R.string.tab_messages), Icons.AutoMirrored.Filled.Chat),
+            BottomTab(stringResource(R.string.tab_messages), Icons.AutoMirrored.Filled.Chat,
+                badge = conversations.sumOf { it.unreadCount }),
             BottomTab(stringResource(R.string.tab_channels), Icons.Filled.Hub),
             BottomTab(stringResource(R.string.tab_settings), Icons.Filled.Settings)),
             selected = tab, onSelect = {
@@ -671,7 +673,7 @@ private fun MainShell(identity: Identity,
 }
 
 /** 底栏的一格：文字 + 图标，选中态只换色，不给它加 Material3 那块绿色的胶囊底。 */
-private data class BottomTab(val label: String, val icon: ImageVector)
+private data class BottomTab(val label: String, val icon: ImageVector, val badge: Int = 0)
 
 /** 顶栏的页面名，与底栏一一对应：切到哪一栏，标题就是那一栏的名字。 */
 private val PAGE_TITLES = intArrayOf(
@@ -697,10 +699,24 @@ private fun PushBoxBottomBar(tabs: List<BottomTab>, selected: Int, onSelect: (In
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
-                    Icon(tab.icon, contentDescription = null,
-                        tint = if (active) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp))
+                    Box {
+                        Icon(tab.icon, contentDescription = null,
+                            tint = if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(21.dp))
+                        if (tab.badge > 0) {
+                            // 界面上只写 99+，读屏报真实条数——与列表红点同一口径
+                            val spoken = stringResource(R.string.conv_unread_count, tab.badge)
+                            Box(Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-6).dp)
+                                .background(colors.unreadBadge, CircleShape)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                .semantics { contentDescription = spoken }) {
+                                Text(if (tab.badge > 99) "99+" else tab.badge.toString(),
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(3.dp))
                     Text(tab.label, style = MaterialTheme.typography.labelSmall,
                         color = if (active) MaterialTheme.colorScheme.primary
