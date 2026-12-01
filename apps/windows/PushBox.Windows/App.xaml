@@ -43,6 +43,113 @@
             </Setter>
         </Style>
 
+        <!-- 工具提示：默认那身浅黄底 + 系统字号在两套色板里都突兀。改为页面上的小卡片：
+              跟卡片同一档底色、1px 边框、Small 字号，圆角与列表条目对齐 -->
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="{DynamicResource Bg.Elevated}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+            <Setter Property="FontFamily" Value="{DynamicResource Font.UI}" />
+            <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToolTip">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 右键菜单：系统模板在深色下是一块惨白的弹出层、高亮还是系统蓝。
+              底色/描边换成卡片那一套；条目自己做（系统的高亮色不归我们管），
+              托盘菜单与消息菜单共用这一份 -->
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="{DynamicResource Bg.Elevated}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Divider}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+            <Setter Property="FontFamily" Value="{DynamicResource Font.UI}" />
+            <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+            <Setter Property="HasDropShadow" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6" Padding="4" SnapsToDevicePixels="True">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="12" ShadowDepth="2" Opacity="0.18" Color="Black" />
+                            </Border.Effect>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 菜单项：悬停铺一层 Ghost 底、勾选在左侧小对勾（托盘菜单那几个开关项用得上）。
+              项目里没有二级菜单，这份模板只管叶子项 -->
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+            <Setter Property="FontFamily" Value="{DynamicResource Font.UI}" />
+            <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Shell" Background="Transparent" CornerRadius="4"
+                                Margin="0,1" Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="Check" Grid.Column="0" Text="&#xE73E;"
+                                           FontFamily="{DynamicResource Font.Icon}"
+                                           FontSize="{x:Static controls:MarkdownStyle.LabelSize}"
+                                           Margin="0,0,8,0" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Accent}" Visibility="Collapsed" />
+                                <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                                  RecognizesAccessKey="True" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Btn.Ghost.Hover}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Shell" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 菜单分隔线：系统那条是深灰双线，深色档里像一道裂缝 -->
+        <Style TargetType="Separator">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Height="1" Margin="8,4" Background="{DynamicResource Divider}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 自定义滚动条样式（微信PC风格：窄、简洁、低调） -->
         <!-- 隐式样式：自动应用到所有 ScrollBar，无需显式引用 -->
         <Style TargetType="ScrollBar">
