@@ -39,6 +39,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -127,6 +128,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -326,87 +328,112 @@ private fun AppLockScreen(app: App) {
         }
         retryIn = 0
     }
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.app_lock_unlock_title),
-            color = MaterialTheme.colorScheme.onBackground,
-            style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(6) { i ->
-                Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                    if (i < pin.length) {
-                        Box(Modifier.size(12.dp).background(
-                            MaterialTheme.colorScheme.onSurface, CircleShape))
+    val biometricOn by app.biometricEnabled.collectAsState()
+    // 开着生物识别就别让人每次先点一下按钮：进锁屏自动拉一次；
+    // 取消或失败就停在 PIN 上等，不反复弹（解锁再上锁会重新进这屏，那时才会再试）
+    var autoTried by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(biometricOn) {
+        if (!biometricOn || autoTried || biometricActivity == null) return@LaunchedEffect
+        // 冷启这一屏是在 onCreate 里组出来的，等窗口真正到 RESUMED 再拉系统弹窗
+        lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
+        autoTried = true
+        if (canPromptBiometric(biometricActivity)) {
+            launchBiometricUnlock(biometricActivity) { app.unlock() }
+        }
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        // 三列键盘按可用宽度分：320dp 屏上 3×76+2×20+2×32=332dp 会横向溢出，
+        // 76dp 只作大屏上限，窄屏按 (宽-两边留白-两个间隙)/3 往下收
+        val keySize = ((maxWidth - 64.dp - 40.dp) / 3).coerceAtMost(76.dp)
+        Column(
+            Modifier.fillMaxSize().padding(32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(stringResource(R.string.app_lock_unlock_title),
+                color = MaterialTheme.colorScheme.onBackground,
+                style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(6) { i ->
+                    Box(Modifier.size(14.dp), contentAlignment = Alignment.Center) {
+                        if (i < pin.length) {
+                            Box(Modifier.size(12.dp).background(
+                                MaterialTheme.colorScheme.onSurface, CircleShape))
+                        }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            when {
-                retryIn > 0 -> stringResource(R.string.app_lock_retry_in, retryIn)
-                error -> stringResource(R.string.app_lock_wrong_pin)
-                else -> " "
-            },
-            color = MaterialTheme.colorScheme.error,
-            style = MaterialTheme.typography.bodyMedium)
-        Spacer(Modifier.height(20.dp))
-        val keys = listOf(
-            listOf("1", "2", "3"), listOf("4", "5", "6"),
-            listOf("7", "8", "9"), listOf(" ", "0", "⌫"))
-        keys.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                row.forEach { key ->
-                    Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-                        if (key == "⌫") {
-                            TextButton(onClick = {
-                                error = false
-                                if (pin.isNotEmpty()) pin = pin.dropLast(1)
-                            }) { Text(key, style = MaterialTheme.typography.titleMedium) }
-                        } else if (key.isNotBlank()) {
-                            TextButton(onClick = {
-                                error = false
-                                if (pin.length < 6) pin += key
-                            }) {
-                                // 键盘数字是这一屏最大的字，但六档里最大只到 H1 20；原来走 headlineSmall
-                                // 拿到的是 Material 基线的 24sp，不在 §9.2 的档位里
-                                Text(key, style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                when {
+                    retryIn > 0 -> stringResource(R.string.app_lock_retry_in, retryIn)
+                    error -> stringResource(R.string.app_lock_wrong_pin)
+                    else -> " "
+                },
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(20.dp))
+            val keys = listOf(
+                listOf("1", "2", "3"), listOf("4", "5", "6"),
+                listOf("7", "8", "9"), listOf(" ", "0", "⌫"))
+            keys.forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    row.forEach { key ->
+                        Box(Modifier.size(keySize), contentAlignment = Alignment.Center) {
+                            if (key == "⌫") {
+                                TextButton(onClick = {
+                                    error = false
+                                    if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                                }) { Text(key, style = MaterialTheme.typography.titleMedium) }
+                            } else if (key.isNotBlank()) {
+                                TextButton(onClick = {
+                                    error = false
+                                    if (pin.length < 6) pin += key
+                                }) {
+                                    // 键盘数字是这一屏最大的字，但六档里最大只到 H1 20；原来走 headlineSmall
+                                    // 拿到的是 Material 基线的 24sp，不在 §9.2 的档位里
+                                    Text(key, style = MaterialTheme.typography.headlineLarge)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        Spacer(Modifier.height(20.dp))
-        Button(
-            enabled = pin.length >= 4 && !busy && retryIn == 0,
-            onClick = {
-                val input = pin
-                busy = true
-                scope.launch {
-                    val ok = app.checkPin(input)
-                    busy = false
-                    if (ok) app.unlock() else { error = true; pin = "" }
-                    retryIn = app.pinRetrySec()
-                }
-            }) {
-            Text(stringResource(if (busy) R.string.app_lock_verifying else R.string.app_lock_unlock))
-        }
-        // D30 生物识别：开启后在 PIN 键盘下方多一个指纹/面容入口，PIN 始终保留为兜底
-        if (app.biometricEnabled.collectAsState().value) {
-            Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = {
-                if (biometricActivity != null) {
-                    launchBiometricUnlock(biometricActivity) { app.unlock() }
-                }
-            }) { Text(stringResource(R.string.app_lock_use_biometric)) }
+            Spacer(Modifier.height(20.dp))
+            Button(
+                enabled = pin.length >= 4 && !busy && retryIn == 0,
+                onClick = {
+                    val input = pin
+                    busy = true
+                    scope.launch {
+                        val ok = app.checkPin(input)
+                        busy = false
+                        if (ok) app.unlock() else { error = true; pin = "" }
+                        retryIn = app.pinRetrySec()
+                    }
+                }) {
+                Text(stringResource(if (busy) R.string.app_lock_verifying else R.string.app_lock_unlock))
+            }
+            // D30 生物识别：开启后在 PIN 键盘下方多一个指纹/面容入口，PIN 始终保留为兜底
+            if (biometricOn) {
+                Spacer(Modifier.height(16.dp))
+                OutlinedButton(onClick = {
+                    if (biometricActivity != null) {
+                        launchBiometricUnlock(biometricActivity) { app.unlock() }
+                    }
+                }) { Text(stringResource(R.string.app_lock_use_biometric)) }
+            }
         }
     }
 }
+
+/** 开关是用户意愿，能不能拉还得现场问系统：换过机、删光了指纹也会走到这。 */
+private fun canPromptBiometric(activity: FragmentActivity): Boolean =
+    BiometricManager.from(activity).canAuthenticate(BIOMETRIC_STRONG or BIOMETRIC_WEAK) ==
+        BiometricManager.BIOMETRIC_SUCCESS
 
 /** §8.4 D30 拉起系统生物识别弹窗解锁；允许设备凭据（PIN/图案）作为兜底认证方式。 */
 private fun launchBiometricUnlock(activity: FragmentActivity, onSuccess: () -> Unit) {
