@@ -16,6 +16,7 @@ using PushBox.Windows.Controls;
 using PushBox.Windows.Data;
 using PushBox.Windows.Logging;
 using PushBox.Windows.Media;
+using PushBox.Windows.Net;
 using PushBox.Windows.Sync;
 using PushBox.Windows.Themes;
 using PushBox.Windows.Update;
@@ -32,6 +33,12 @@ public partial class MainWindow : Window
     private readonly MainModel _model;
     private readonly MediaLoader _media;
     private readonly SyncEngine? _engine;
+
+    /// <summary>7 天窗口上沿之后向服务端要旧历史的通道；用例的窗口不给它，那一路就自然不出现。</summary>
+    private readonly DeviceClient? _client;
+
+    /// <summary>服务端那一路正在取：滚到顶会反复报 ScrollChanged，不能一次接一次地发请求。</summary>
+    private bool _fetchingOlder;
 
     private DeviceIdentity? _identity;
     private MarkdownStyle? _style;
@@ -111,13 +118,16 @@ public partial class MainWindow : Window
 
     public MainWindow(DeviceStore db, IdentityStore identities, ReadReporter reporter,
         SearchService search, DeleteReporter deletions, MediaLoader media, SyncEngine? engine = null,
-        WindowGeometry? restore = null)
+        WindowGeometry? restore = null, DeviceClient? client = null)
     {
         InitializeComponent();
         TitleBarTheme.Follow(this);
         RailVersion.Text = "v" + UpdateClient.CurrentVersion();
         ApplyGeometry(restore);
-        _model = new MainModel(db, identities, reporter, search, deletions, new FulltextService(db, identities));
+        _client = client;
+        _model = new MainModel(db, identities, reporter, search, deletions,
+            new FulltextService(db, identities),
+            client is null ? null : FetchOlderFromServer);
         Prompt = AskForText;
         PickImageFile = PickImageFromDisk;
         _media = media;
@@ -744,6 +754,7 @@ public partial class MainWindow : Window
         RenderConversations(conversations);
         RenderTimeline(style);
         PaintNewBelow();
+        PaintOlderNotice();
         ApplyPaneWidth();
         // 排到这一轮的最后：列宽刚钉好，预热那一趟量的才是真那趟要用的宽度。它只在系统空闲时敲门，
         // 排在前面的任何输入/渲染都不等它
@@ -755,6 +766,21 @@ public partial class MainWindow : Window
     {
         NewBelow.Visibility = _newBelow > 0 ? Visibility.Visible : Visibility.Collapsed;
         NewBelowText.Text = _newBelow > 0 ? MainModel.NewBelowLabel(_newBelow) : string.Empty;
+    }
+
+    /// <summary>
+    /// 服务端补历史那一格的两张脸：正在取（按不了）/ 没取回来（点一下重试）。
+    /// 只有这条会话真翻到 7 天窗口上沿之后才可能出现。
+    /// </summary>
+    private void PaintOlderNotice()
+    {
+        var loading = _model.IsLoadingOlder;
+        var failed = !loading && _model.OlderHistoryFailed && _model.CanFetchOlder;
+        OlderNotice.Visibility = loading || failed ? Visibility.Visible : Visibility.Collapsed;
+        OlderNotice.IsEnabled = failed;
+        OlderNoticeText.Text = loading
+            ? "正在取更早的历史…"
+            : failed ? "更早的历史没取回来，点此重试" : string.Empty;
     }
 
     private void RenderConversations(IReadOnlyList<ConversationItem> conversations)
@@ -1261,6 +1287,9 @@ public partial class MainWindow : Window
         if (!_model.LoadEarlier())
         {
             _holding = false;
+            // 本地 7 天窗口已经翻到沿：接着向服务端要下一页。锚点照旧取屏上第一条，
+            // 那一页晚回来时靠它把这行留在原位
+            if (_model.CanFetchOlder) _ = LoadOlderFromServerAsync(first.Value.Item, first.Value.Top);
             return;
         }
 
@@ -1268,6 +1297,56 @@ public partial class MainWindow : Window
         _stuckToBottom = false;
         _ = HoldAnchorAsync(first.Value.Item, first.Value.Top);
     }
+
+    /// <summary>
+    /// 服务端那一路补历史：取回一页后按同一套锚点机制把用户正看着的那一行留在原位。
+    /// 等网络的那段时间不占 <see cref="_holding"/>——用户想接着滚就该让他滚。
+    /// </summary>
+    private async Task LoadOlderFromServerAsync(MessageItem? anchor = null, double anchorTop = 0)
+    {
+        if (_fetchingOlder || !_model.CanFetchOlder) return;
+        _fetchingOlder = true;
+        try
+        {
+            var loaded = await _model.FetchOlderAsync();
+            if (!loaded) return;
+            if (anchor is null)
+            {
+                Refresh();
+                return;
+            }
+
+            _holding = true;
+            Refresh();
+            await HoldAnchorAsync(anchor, anchorTop);
+        }
+        finally
+        {
+            _fetchingOlder = false;
+        }
+    }
+
+    /// <summary>7 天窗口上沿之后的那一页：§5.2 的 before 接口，拉回来的行只交给这一屏，不落库。</summary>
+    private async Task<OlderHistoryPage?> FetchOlderFromServer(string channelNo, string senderId,
+        long beforeSeq, CancellationToken ct)
+    {
+        if (_client is null) return null;
+        var page = await _client.BeforeAsync(Identity(), beforeSeq, channelNo, senderId, ct: ct);
+        var rows = new List<MessageRow>(page.Messages.Count);
+        foreach (var frame in page.Messages)
+        {
+            var (width, height) = MediaSlot.SingleImageSize(frame.Media ?? Array.Empty<MediaSlot>());
+            rows.Add(new MessageRow(frame.Id, frame.Seq, frame.ChannelNo, frame.SenderId, frame.Type,
+                frame.Title, frame.Summary, frame.Content, frame.Level, frame.Url, frame.MediaStatus,
+                frame.Media?.Count ?? 0, frame.CreatedAt, frame.SenderAvatar, frame.Truncated,
+                width, height));
+        }
+
+        return new OlderHistoryPage(rows, page.HasMore);
+    }
+
+    private void OnOlderNoticeClicked(object sender, RoutedEventArgs e) =>
+        _ = LoadOlderFromServerAsync();
 
     /// <summary>
     /// 屏上第一条真的排出来的消息，连同它在视口里的纵坐标——补页之后要把它放回这个高度。

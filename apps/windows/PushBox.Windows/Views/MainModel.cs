@@ -76,6 +76,16 @@ public sealed record SearchItem(string Id, string ChannelNo, string SenderId, st
     public string DateText => TimeFormat.DateLabel(CreatedAt);
 }
 
+/// <summary>服务端翻回来的一页旧历史：行与本地库同一形状，才拼得进同一棵时间线。</summary>
+public sealed record OlderHistoryPage(IReadOnlyList<MessageRow> Rows, bool HasMore);
+
+/// <summary>
+/// 7 天窗口翻到沿之后的出口。模型不碰网络也不认识身份：窗口那层把它接到
+/// <c>DeviceClient.BeforeAsync</c> 上，用例里则直接给一页假数据。
+/// </summary>
+public delegate Task<OlderHistoryPage?> OlderHistoryFetcher(string channelNo, string senderId,
+    long beforeSeq, CancellationToken ct);
+
 /// <summary>时间格式与日期分节，除会话列表的 <see cref="TimeFormat.ListClock"/>（跨天要能分辨，Windows 独有）外
 /// 逐条对齐 Android 的 clock/stamp/dayKey/dateLabel。</summary>
 public static class TimeFormat
@@ -175,6 +185,13 @@ public sealed class MainModel
 
     public const int PageLimit = 50;
 
+    /// <summary>
+    /// 本地展示窗口的跨度：一次打开只看这条会话最近 7 天。基准是**会话自己的最新一条**而不是墙钟——
+    /// 两个月没人发消息的会话若按墙钟切，一点开就是空白，那反而像消息丢了。
+    /// 更早的部分滚到上沿时再向服务端要（<see cref="FetchOlderAsync"/>），且只在屏上、不落库。
+    /// </summary>
+    public const long DisplayWindowMs = 7L * 24 * 60 * 60 * 1000;
+
     /// <summary>§9.2 的气泡最大宽占比：宽栏 72%，窄屏（单栏）78%。</summary>
     public const double WideBubbleFraction = 0.72;
 
@@ -189,6 +206,7 @@ public sealed class MainModel
     private readonly SearchService _search;
     private readonly DeleteReporter _deletions;
     private readonly FulltextService? _fulltexts;
+    private readonly OlderHistoryFetcher? _fetchOlder;
 
     private ConversationItem? _selected;
 
@@ -202,10 +220,29 @@ public sealed class MainModel
     private long _olderThanSeq = long.MaxValue;
 
     private List<MessageRow> _window = new();
+
+    /// <summary>7 天窗口的下沿（毫秒）：比它早的本地行不出现在屏上，打开会话时定死。</summary>
+    private long _windowFloor;
+
+    /// <summary>本地已经翻到窗口下沿（或库底），再往上只剩服务端那一路。</summary>
+    private bool _localExhausted;
+
+    /// <summary>服务端翻回来的旧历史：只在屏上，不落库。正序，且永远排在 <see cref="_window"/> 前面。</summary>
+    private readonly List<MessageRow> _olderHistory = new();
+
+    private bool _loadingOlder;
+    private bool _olderFailed;
+
+    /// <summary>服务端那边还翻不翻得动；null = 还没问过。</summary>
+    private bool? _serverHasMore;
+
+    /// <summary>换会话就加一：上一次请求晚回来时据此判断"这页已经不归这一屏了"。</summary>
+    private int _historyGeneration;
+
     private List<SearchItem> _results = new();
 
     public MainModel(DeviceStore db, IdentityStore identities, ReadReporter reporter, SearchService search,
-        DeleteReporter deletions, FulltextService? fulltexts = null)
+        DeleteReporter deletions, FulltextService? fulltexts = null, OlderHistoryFetcher? fetchOlder = null)
     {
         _db = db;
         _identities = identities;
@@ -213,6 +250,7 @@ public sealed class MainModel
         _search = search;
         _deletions = deletions;
         _fulltexts = fulltexts;
+        _fetchOlder = fetchOlder;
     }
 
     /// <summary>状态变了就该重画：列表、时间线、搜索结果都从这里现取，所以不需要自己维护集合。</summary>
@@ -239,7 +277,7 @@ public sealed class MainModel
     public int TotalUnread() => Conversations().Sum(c => c.UnreadCount);
 
     public IReadOnlyList<TimelineItem> Timeline() =>
-        BuildTimeline(_window);
+        BuildTimeline(DisplayRows());
 
     /// <summary>
     /// 只读地看一眼<b>别的</b>会话的第一屏：不动游标、不清红点、不广播，也不碰 <see cref="_window"/>。
@@ -398,9 +436,13 @@ public sealed class MainModel
         // 存在性用主键点查：整张会话表（带未读与 level 两个相关子查询）不是这一句要的东西
         if (_db.FindConversation(channelNo, senderId) is null) return;
 
+        ResetHistoryWindow();
         _windowBelow = long.MaxValue;
         _olderThanSeq = long.MaxValue;
-        _window = _db.MessagesPage(channelNo, senderId, _windowBelow, PageLimit).ToList();
+        var first = _db.MessagesPage(channelNo, senderId, _windowBelow, PageLimit).ToList();
+        // 基准取这一页里最新那一条：MessagesPage 正序返回，所以是最后一行
+        if (first.Count > 0) _windowFloor = first[^1].CreatedAt - DisplayWindowMs;
+        _window = ClipToWindow(first);
         _reporter.MarkRead(channelNo, senderId);
         // 刚清完红点，会话行的未读数与 last_read_seq 都变了，选中项按库里的新值重取一次：
         // 时间线的"未读/已读"筛选读的就是这个游标，用旧值会把刚看过的那几条算成未读
@@ -421,6 +463,7 @@ public sealed class MainModel
         _window = new List<MessageRow>();
         _windowBelow = long.MaxValue;
         _olderThanSeq = long.MaxValue;
+        ResetHistoryWindow();
         Raise();
     }
 
@@ -435,8 +478,8 @@ public sealed class MainModel
     {
         if (_selected is null) return 0;
         var known = new HashSet<string>(_window.ConvertAll(m => m.MsgId));
-        _window = _db.MessagesPage(_selected.ChannelNo, _selected.SenderId, _windowBelow,
-            Math.Max(PageLimit, _window.Count + PageLimit)).ToList();
+        _window = ClipToWindow(_db.MessagesPage(_selected.ChannelNo, _selected.SenderId, _windowBelow,
+            Math.Max(PageLimit, _window.Count + PageLimit)).ToList());
         // 游标要跟着库走：他端报的已读（§5.3 的 read 帧）和 tombstone 都改的是库里的值
         _selected = ReadSelected(_selected.ChannelNo, _selected.SenderId) ?? _selected;
         var landed = 0;
@@ -457,18 +500,121 @@ public sealed class MainModel
 
     /// <summary>
     /// 向上加载更早的一页：下一页把本页最小 seq 减 1 传进去，所以既不会重复也不会漏（DeviceStore 的口径）。
+    /// 只翻本地；翻到 7 天窗口下沿（或库底）返回 false，调用方接着走 <see cref="FetchOlderAsync"/>。
     /// </summary>
     public bool LoadEarlier()
     {
-        if (_selected is null || _window.Count == 0) return false;
+        if (_selected is null || _window.Count == 0 || _localExhausted) return false;
         var from = Math.Min(_olderThanSeq, _window.Min(m => m.Seq) - 1);
-        if (from < 1) return false;
+        if (from < 1)
+        {
+            _localExhausted = true;
+            return false;
+        }
+
         var page = _db.MessagesPage(_selected.ChannelNo, _selected.SenderId, from, PageLimit);
-        if (page.Count == 0) return false;
+        if (page.Count == 0)
+        {
+            _localExhausted = true;
+            return false;
+        }
+
         _olderThanSeq = from;
-        _window = page.Concat(_window).ToList();
+        var kept = ClipToWindow(page);
+        if (kept.Count == 0) return false;
+        _window = kept.Concat(_window).ToList();
         Raise();
         return true;
+    }
+
+    // ---- 7 天窗口与服务端补历史 ---------------------------------------------------------------------
+
+    /// <summary>本地那一份被 7 天窗口裁掉的行不再重画；裁到过就说明下沿已经碰到。</summary>
+    private List<MessageRow> ClipToWindow(IReadOnlyList<MessageRow> rows)
+    {
+        if (_windowFloor <= 0) return rows.ToList();
+        var kept = rows.Where(m => m.CreatedAt >= _windowFloor).ToList();
+        if (kept.Count < rows.Count) _localExhausted = true;
+        return kept;
+    }
+
+    private void ResetHistoryWindow()
+    {
+        _historyGeneration++;
+        _windowFloor = 0;
+        _localExhausted = false;
+        _olderHistory.Clear();
+        _serverHasMore = null;
+        _loadingOlder = false;
+        _olderFailed = false;
+    }
+
+    /// <summary>屏上真正要画的那一列：服务端翻来的旧历史在前，本地窗口在后，两段拼起来才连贯。</summary>
+    private IReadOnlyList<MessageRow> DisplayRows() =>
+        _olderHistory.Count == 0 ? _window : _olderHistory.Concat(_window).ToList();
+
+    /// <summary>本地已经到底、但服务端那边还有得翻时，滚到上沿就该去要下一页。</summary>
+    public bool CanFetchOlder => _selected is not null && _fetchOlder is not null && _localExhausted
+        && (_olderHistory.Count > 0 || _window.Count > 0) && _serverHasMore != false;
+
+    public bool IsLoadingOlder => _loadingOlder;
+
+    public bool OlderHistoryFailed => _olderFailed;
+
+    /// <summary>
+    /// 向服务端要一页更早的历史。游标取屏上最早一条的 seq（服务端按 seq &lt; before_seq 取），
+    /// 拿回来的行只进 <see cref="_olderHistory"/>，一行都不落库——这是"历史数据滚动时请求服务端获取"的那一半。
+    /// </summary>
+    public async Task<bool> FetchOlderAsync(CancellationToken ct = default)
+    {
+        if (!CanFetchOlder || _loadingOlder) return false;
+        var channelNo = _selected!.ChannelNo;
+        var senderId = _selected.SenderId;
+        var before = _olderHistory.Count > 0 ? _olderHistory[0].Seq : _window.Min(m => m.Seq);
+        if (before <= 1)
+        {
+            _serverHasMore = false;
+            return false;
+        }
+
+        var generation = _historyGeneration;
+        _loadingOlder = true;
+        _olderFailed = false;
+        Raise();
+
+        OlderHistoryPage? page;
+        try
+        {
+            // 与 ExpandAsync 同一个理由：不跳线程。_olderHistory 只被这一条链和 UI 线程读写
+            page = await _fetchOlder!(channelNo, senderId, before, ct);
+        }
+        catch (Exception)
+        {
+            // 断网/服务端拒绝都只是"上面那段历史这次没取回来"，时间线本身照常能看，重试就再点一次
+            page = null;
+        }
+
+        // 等待期间换了会话（或关了）：这一页属于上一条会话线，既不能拼进来，也不能改这一屏的状态
+        if (generation != _historyGeneration)
+        {
+            return false;
+        }
+
+        _loadingOlder = false;
+        if (page is null)
+        {
+            _olderFailed = true;
+            Raise();
+            return false;
+        }
+
+        var known = new HashSet<string>(DisplayRows().Select(r => r.MsgId), StringComparer.Ordinal);
+        var fresh = page.Rows.Where(r => !known.Contains(r.MsgId)).OrderBy(r => r.Seq).ToList();
+        // 一页全是屏上已有的行：服务端已经没有更早的东西了，再问只会一轮轮空转
+        _serverHasMore = fresh.Count > 0 && page.HasMore;
+        _olderHistory.InsertRange(0, fresh);
+        Raise();
+        return fresh.Count > 0;
     }
 
     /// <summary>
@@ -619,16 +765,18 @@ public sealed class MainModel
         if (_selected is null)
         {
             _window.Clear();
+            ResetHistoryWindow();
             return;
         }
 
-        _window = _db.MessagesPage(_selected.ChannelNo, _selected.SenderId, _windowBelow,
-            Math.Max(PageLimit, _window.Count + PageLimit)).ToList();
+        _window = ClipToWindow(_db.MessagesPage(_selected.ChannelNo, _selected.SenderId, _windowBelow,
+            Math.Max(PageLimit, _window.Count + PageLimit)).ToList());
         _selected = ReadSelected(_selected.ChannelNo, _selected.SenderId);
         if (_selected is null)
         {
             _windowBelow = long.MaxValue;
             _olderThanSeq = long.MaxValue;
+            ResetHistoryWindow();
         }
     }
 

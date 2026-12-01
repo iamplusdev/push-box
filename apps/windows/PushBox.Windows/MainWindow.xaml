@@ -353,6 +353,16 @@
                                 Style="{DynamicResource Button.Secondary}"
                                 Click="OnTimelineRetry" />
                     </StackPanel>
+
+                    <!-- 7 天窗口上沿之后的那一页：正在取 / 没取回来可重试。只在这条会话
+                         真翻到 7 天前时才出现，平时不占视线 -->
+                    <Button x:Name="OlderNotice" Visibility="Collapsed"
+                            HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,8,0,0"
+                            Style="{DynamicResource Button.Pill}" Click="OnOlderNoticeClicked"
+                            AutomationProperties.Name="更早的历史">
+                        <TextBlock x:Name="OlderNoticeText" Style="{DynamicResource Text.Small}"
+                                   Foreground="{DynamicResource Fg.Secondary}" />
+                    </Button>
                 </Grid>
 
                 <!-- §9.3 空会话/未选中：插画 + 文案。这一块是**要**居中的（它不是消息列表，是一句提示） -->

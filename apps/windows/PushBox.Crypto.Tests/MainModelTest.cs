@@ -263,6 +263,96 @@ public sealed class MainModelTest : IDisposable
         Assert.Equal(61L, seqs[^1]);
     }
 
+    // ---- 7 天显示窗口与服务端补历史 ----------------------------------------------------------------
+
+    [Fact]
+    public void TheFirstScreenShowsOnlyTheLastSevenDaysOfThisConversation()
+    {
+        // 基准是这条会话最新一条（12-26 08:00），所以下沿是 12-19 08:00：正好 7 天的那条还在
+        Seed(1, "old", createdAt: At(2025, 12, 12, 8));
+        Seed(2, "edge", createdAt: At(2025, 12, 19, 8));
+        Seed(3, "new", createdAt: At(2025, 12, 26, 8));
+        var model = Model();
+        model.Open(Channel, Grafana);
+
+        Assert.Equal(new[] { "edge", "new" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId));
+    }
+
+    [Fact]
+    public async Task PastTheWindowThePageComesFromTheServerAndNeverLandsInTheDatabase()
+    {
+        // 60 条每天一条：窗口只留最近 8 条（seq 53..60，含正好 7 天前那条），更早的本地行还在库里但不画
+        for (long seq = 1; seq <= 60; seq++) Seed(seq, $"m{seq}", createdAt: Day0 + (seq - 1) * DayMs);
+        var calls = new List<(string Channel, string Sender, long Before)>();
+        OlderHistoryFetcher fetch = (channel, sender, before, _) =>
+        {
+            calls.Add((channel, sender, before));
+            return Task.FromResult<OlderHistoryPage?>(new OlderHistoryPage(
+                new[] { Row(52, "s52", Day0 + 51 * DayMs), Row(51, "s51", Day0 + 50 * DayMs) },
+                HasMore: false));
+        };
+        var model = Model(fetchOlder: fetch);
+        model.Open(Channel, Grafana);
+
+        Assert.Equal(8, model.Timeline().OfType<MessageItem>().Count());
+        Assert.False(model.LoadEarlier());   // 本地已经没有窗口内的行了
+        Assert.True(model.CanFetchOlder);
+
+        Assert.True(await model.FetchOlderAsync());
+
+        // 游标是屏上最早一条（53），服务端按 seq < before_seq 给上一页
+        Assert.Equal((Channel, Grafana, 53L), Assert.Single(calls));
+        Assert.Equal(new long[] { 51, 52, 53, 54, 55, 56, 57, 58, 59, 60 },
+            model.Timeline().OfType<MessageItem>().Select(m => m.Seq));
+        // 服务端那一页只在屏上：库里还是原来那 60 条
+        Assert.Equal(60, _db.MessagesPage(Channel, Grafana, long.MaxValue, 100).Count);
+        // 服务端说没有更早的了，再叫一次不发请求
+        Assert.False(await model.FetchOlderAsync());
+        Assert.Single(calls);
+    }
+
+    [Fact]
+    public async Task AFailedServerPageIsShownAsRetryableAndCanBeRetried()
+    {
+        for (long seq = 1; seq <= 60; seq++) Seed(seq, $"m{seq}", createdAt: Day0 + (seq - 1) * DayMs);
+        var attempts = 0;
+        OlderHistoryFetcher fetch = (_, _, before, _) =>
+        {
+            if (++attempts == 1) throw new HttpRequestException("断网");
+            return Task.FromResult<OlderHistoryPage?>(new OlderHistoryPage(
+                new[] { Row(before - 1, "older", Day0) }, HasMore: true));
+        };
+        var model = Model(fetchOlder: fetch);
+        model.Open(Channel, Grafana);
+
+        Assert.False(await model.FetchOlderAsync());
+        Assert.True(model.OlderHistoryFailed);
+        Assert.True(model.CanFetchOlder);
+
+        Assert.True(await model.FetchOlderAsync());
+        Assert.False(model.OlderHistoryFailed);
+        Assert.Equal(2, attempts);
+        Assert.Equal(9, model.Timeline().OfType<MessageItem>().Count());
+    }
+
+    [Fact]
+    public async Task APageThatArrivesAfterSwitchingConversationsIsDropped()
+    {
+        for (long seq = 1; seq <= 60; seq++) Seed(seq, $"m{seq}", createdAt: Day0 + (seq - 1) * DayMs);
+        Seed(1, "other1", sender: "ci-bot", createdAt: Day0);
+        var gate = new TaskCompletionSource<OlderHistoryPage?>();
+        var model = Model(fetchOlder: (_, _, _, _) => gate.Task);
+        model.Open(Channel, Grafana);
+        var pending = model.FetchOlderAsync();
+
+        model.Open(Channel, "ci-bot");
+        gate.SetResult(new OlderHistoryPage(new[] { Row(50, "late", Day0) }, HasMore: true));
+
+        Assert.False(await pending);
+        Assert.DoesNotContain("late", model.Timeline().OfType<MessageItem>().Select(m => m.MsgId));
+    }
+
     [Fact]
     public void TheNewBelowPillCountsWhatLandedWhileTheReaderWasUpInTheHistory()
     {
@@ -822,7 +912,7 @@ public sealed class MainModelTest : IDisposable
 
     // ---- fixtures ---------------------------------------------------------------------------------
 
-    private MainModel Model(HttpMessageHandler? handler = null)
+    private MainModel Model(HttpMessageHandler? handler = null, OlderHistoryFetcher? fetchOlder = null)
     {
         // 一个 handler、一个 DeviceClient：搜索、删除、全文三条链路走的是同一台"服务端"，
         // 用例传进来的 responder 因此能同时接住几种请求，请求次序也在同一份记录里
@@ -830,8 +920,12 @@ public sealed class MainModelTest : IDisposable
         return new MainModel(_db, _identities, _reporter,
             new SearchService(_db, _identities, client),
             new DeleteReporter(_db, _identities, client, new MediaLoader()),
-            new FulltextService(_db, _identities, client));
+            new FulltextService(_db, _identities, client), fetchOlder);
     }
+
+    /// <summary>服务端那一页的行与本地库同一形状；用例只需要消息号、seq 与时间。</summary>
+    private static MessageRow Row(long seq, string id, long createdAt) =>
+        new(id, seq, Channel, Grafana, "text", null, null, "历史 " + id, "info", null, null, 0, createdAt, null);
 
     private void Seed(long seq, string id, string? title = null, string? summary = null,
         string? body = null, string level = "info", string type = "text", string sender = Grafana,

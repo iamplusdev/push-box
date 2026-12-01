@@ -280,7 +280,7 @@ public partial class App : Application
 
         var window = new MainWindow(db, identities, reporter,
             new SearchService(db, identities, _client), new DeleteReporter(db, identities, _client, media),
-            media, engine, GeometryOf(_settings));
+            media, engine, GeometryOf(_settings), _client);
         window.GeometryChanged += geometry => Update(_settings with
         {
             WindowLeft = geometry.Left,
