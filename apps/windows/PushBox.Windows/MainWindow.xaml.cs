@@ -113,6 +113,7 @@ public partial class MainWindow : Window
         WindowGeometry? restore = null)
     {
         InitializeComponent();
+        TitleBarTheme.Follow(this);
         ApplyGeometry(restore);
         _model = new MainModel(db, identities, reporter, search, deletions, new FulltextService(db, identities));
         Prompt = AskForText;

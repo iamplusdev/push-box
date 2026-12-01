@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using PushBox.Windows.Data;
+using PushBox.Windows.Themes;
 
 namespace PushBox.Windows.Views;
 
@@ -22,6 +23,7 @@ public partial class FirstLaunchWindow : Window
     public FirstLaunchWindow(OnboardingModel? model)
     {
         InitializeComponent();
+        TitleBarTheme.Follow(this);
         // NoResize 小窗在超高 DPI 小屏上会比可见区还高：SizeToContent 的窗夹的是 MaxHeight
         WindowPlacement.FitToWorkArea(this);
         _model = model ?? new OnboardingModel();
