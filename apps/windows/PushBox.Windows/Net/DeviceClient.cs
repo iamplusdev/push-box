@@ -156,6 +156,8 @@ public sealed class DeviceClient
     public const string RegisterPath = "/api/v1/devices/register";
     public const string JoinPath = "/api/v1/devices/join";
     public const string HistoryPath = "/api/v1/messages";
+    /// <summary>§5.2 向上补历史：7 天显示窗口滚到顶后才用得上，与 after_seq 那条互不影响。</summary>
+    public const string HistoryBeforePath = "/api/v1/messages/before";
     public const string ReadPath = "/api/v1/state/read";
     public const string SearchPath = "/api/v1/search";
 
@@ -177,6 +179,10 @@ public sealed class DeviceClient
 
     /// <summary>Server clamps limit into [1,500] (§5.2); 200 is what both clients ask for.</summary>
     public const int HistoryPageSize = 200;
+
+    /// <summary>向上翻一页的条数。往回看是"补几屏"，一次 100 条已经够填满屏还余不少，
+    /// 再大只会让老聊天的第一页多背几倍正文（正文比页面需要的多得多）。</summary>
+    public const int BeforePageSize = 100;
 
     /// <summary>§5.2 服务端搜索一次取多少条：50 是服务端默认值，片段每条只有一两行，
     /// 本地那半另算，所以这里不需要按上限 200 要。</summary>
@@ -224,6 +230,48 @@ public sealed class DeviceClient
         var text = await SendAsync(request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(text, identity.EncPrivSeed, url);
         return ReadPage(plain.RootElement);
+    }
+
+    /// <summary>
+    /// §5.2 向上补历史：取 <paramref name="beforeSeq"/> 之前（不含）的一页，按时间正序回来，
+    /// 形状与 <see cref="HistoryAsync"/> 那一页相同。这条路<b>不推进任何游标</b>——
+    /// 它回答的是"这一屏再往上还有什么"，不是"本机落后到哪里"；把它喂给会话的 last_seq
+    /// 会让"未读"直接归零。channel_no / sender_id 收窄到当前会话，两端都传。
+    /// </summary>
+    public async Task<HistoryPage> BeforeAsync(DeviceIdentity identity, long beforeSeq,
+        string? channelNo = null, string? senderId = null, int limit = BeforePageSize,
+        CancellationToken ct = default)
+    {
+        var wire = BeforeQuery(beforeSeq, channelNo, senderId, limit);
+        var url = BuildUrl(identity.ServerBaseUrl, HistoryBeforePath) + "?" + wire;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        Sign(request, identity, HistoryBeforePath, wire, null);
+
+        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        using var plain = OpenSealed(text, identity.EncPrivSeed, url);
+        return ReadPage(plain.RootElement);
+    }
+
+    /// <summary>
+    /// 这一发查询串的拼法：参数顺序固定为 <c>before_seq, channel_no, sender_id, limit</c>，
+    /// 值先百分号编码再拼。与搜索那条同一纪律——签名覆盖的是原始 query 串，
+    /// 服务端拿 <c>getQueryString()</c> 复原它，哪一端多一个字节都是 401。
+    /// 没传的收窄条件整段省略，而不是留一个 <c>key=</c> 让服务端把它当成空串。
+    /// </summary>
+    public static string BeforeQuery(long beforeSeq, string? channelNo, string? senderId,
+        int limit)
+    {
+        var parts = new List<string>
+        {
+            "before_seq=" + beforeSeq.ToString(CultureInfo.InvariantCulture)
+        };
+        if (!string.IsNullOrWhiteSpace(channelNo))
+            parts.Add("channel_no=" + Uri.EscapeDataString(channelNo.Trim()));
+        if (!string.IsNullOrWhiteSpace(senderId))
+            parts.Add("sender_id=" + Uri.EscapeDataString(senderId.Trim()));
+        parts.Add("limit=" + limit.ToString(CultureInfo.InvariantCulture));
+        return string.Join("&", parts);
     }
 
     /// <summary>
