@@ -603,7 +603,8 @@ internal fun changedLong(text: String, current: Long): Long? =
 @Composable
 internal fun ChannelCapacityDialog(identity: Identity, channel: PushBoxApi.ChannelInfo,
     onDismiss: () -> Unit) {
-    val app = App.get(LocalContext.current)
+    val context = LocalContext.current
+    val app = App.get(context)
     val report by produceState<PushBoxApi.Capacity?>(initialValue = null, channel) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -618,8 +619,8 @@ internal fun ChannelCapacityDialog(identity: Identity, channel: PushBoxApi.Chann
             val r = report
             if (r == null) Text(stringResource(R.string.channel_capacity_loading))
             else Text(stringResource(R.string.channel_capacity_body,
-                r.totalMessages, humanBytes(r.totalTextBytes), r.totalImages,
-                humanBytes(r.totalImageBytes),
+                r.totalMessages, humanBytes(context, r.totalTextBytes), r.totalImages,
+                humanBytes(context, r.totalImageBytes),
                 if (r.earliestMsgAt > 0) dateTimeLabel(r.earliestMsgAt) else "—"))
         },
         confirmButton = {
@@ -709,11 +710,12 @@ internal fun levelLabel(level: String): Int = when (level) {
     else -> R.string.level_info
 }
 
-internal fun humanBytes(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> "%.1f GB".format(bytes / 1073741824.0)
-    bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576.0)
-    bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
+/** 容量报表跟着 1024 进位走，一位小数；单位文字放 strings.xml，跟界面其他文案一个口径。 */
+internal fun humanBytes(context: android.content.Context, bytes: Long): String = when {
+    bytes >= 1L shl 30 -> context.getString(R.string.size_unit_gb, bytes / 1073741824.0)
+    bytes >= 1L shl 20 -> context.getString(R.string.size_unit_mb, bytes / 1048576.0)
+    bytes >= 1024 -> context.getString(R.string.size_unit_kb, bytes / 1024.0)
+    else -> context.getString(R.string.size_unit_b, bytes)
 }
 
 /** 创建/重置成功后唯一能看到明文密钥的地方：频道号、密钥、curl 命令各带一个复制。 */
@@ -1000,7 +1002,7 @@ internal fun startInstall(context: android.content.Context, file: java.io.File):
             android.net.Uri.parse("package:${context.packageName}"))
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(settings) }
-        return "请先在系统设置里允许本应用安装未知应用，再回来点一次。"
+        return context.getString(R.string.install_need_unknown_sources)
     }
     val uri = androidx.core.content.FileProvider.getUriForFile(
         context, "${context.packageName}.fileprovider", file)
@@ -1010,5 +1012,5 @@ internal fun startInstall(context: android.content.Context, file: java.io.File):
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     return runCatching { context.startActivity(intent) }
-        .exceptionOrNull()?.let { "无法打开安装面板：${it.message}" }
+        .exceptionOrNull()?.let { context.getString(R.string.install_open_failed, it.message.toString()) }
 }

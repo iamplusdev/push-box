@@ -1131,14 +1131,14 @@ internal fun KeepAliveGuideScreen(onDone: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(4.dp))
-            Text("1) ${stringResource(R.string.keepalive_battery)}",
+            Text(stringResource(R.string.keepalive_step, 1, stringResource(R.string.keepalive_battery)),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.keepalive_battery_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             KeepAliveBatteryRow()
             Spacer(Modifier.height(8.dp))
-            Text("2) ${stringResource(R.string.keepalive_autostart)}",
+            Text(stringResource(R.string.keepalive_step, 2, stringResource(R.string.keepalive_autostart)),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.keepalive_autostart_desc),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1150,7 +1150,7 @@ internal fun KeepAliveGuideScreen(onDone: () -> Unit) {
                 }
             }) { Text(stringResource(R.string.keepalive_request)) }
             Spacer(Modifier.height(8.dp))
-            Text("3) ${stringResource(R.string.keepalive_guide_lock)}",
+            Text(stringResource(R.string.keepalive_step, 3, stringResource(R.string.keepalive_guide_lock)),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.keepalive_guide_lock_desc),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1160,7 +1160,7 @@ internal fun KeepAliveGuideScreen(onDone: () -> Unit) {
                 openBrandSpecific(context, "recent_tasks")
             }) { Text(stringResource(R.string.keepalive_request)) }
             Spacer(Modifier.height(8.dp))
-            Text("4) ${stringResource(R.string.keepalive_guide_battery_settings)}",
+            Text(stringResource(R.string.keepalive_step, 4, stringResource(R.string.keepalive_guide_battery_settings)),
                 style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.keepalive_guide_battery_settings_desc),
                 style = MaterialTheme.typography.bodyMedium,

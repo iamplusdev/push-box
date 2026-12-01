@@ -366,6 +366,14 @@
     <string name="channel_capacity">容量报表</string>
     <string name="channel_capacity_loading">统计中…</string>
     <string name="channel_capacity_body">消息 %1$d 条 / 正文 %2$s；图片 %3$d 张 / %4$s；最早一条 %5$s</string>
+    <string name="size_unit_gb">%1$.1f GB</string>
+    <string name="size_unit_mb">%1$.1f MB</string>
+    <string name="size_unit_kb">%1$.1f KB</string>
+    <string name="size_unit_b">%1$d B</string>
+    <string name="install_need_unknown_sources">请先在系统设置里允许本应用安装未知应用，再回来点一次。</string>
+    <string name="install_open_failed">无法打开安装面板：%1$s</string>
+    <string name="message_json_title">JSON</string>
+    <string name="keepalive_step">%1$d) %2$s</string>
     <string name="channel_reset_no">换发新频道号</string>
     <string name="channel_reset_no_title">换发新的频道号码？</string>
     <string name="channel_reset_no_desc">旧的对外号码即刻作废，第三方必须改用新号码投递（往旧号发会收到 401/404）；历史消息随迁、密钥不变。本机该频道下的会话设置会丢失并重新拉取历史。</string>

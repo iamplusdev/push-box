@@ -730,7 +730,7 @@ internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete
     if (showJson) {
         AlertDialog(
             onDismissRequest = { showJson = false },
-            title = { Text("JSON") },
+            title = { Text(stringResource(R.string.message_json_title)) },
             text = {
                 Text(rawMessageJson(row), style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
