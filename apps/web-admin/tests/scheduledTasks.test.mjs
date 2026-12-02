@@ -66,6 +66,16 @@ test('关闭编辑弹窗先做脏检查：X/ESC/取消都走 before-close', () =
   assert.equal((text.match(/markClean\(\)/g) || []).length, 3)
 })
 
+test('图片外链行内缩略图：懒加载、失败收起、不替用户探测', () => {
+  const text = page()
+  assert.match(text, /loading="lazy"/)
+  assert.match(text, /referrerpolicy="no-referrer"/)
+  assert.match(text, /function markThumbBroken\(url: string\)/)
+  assert.match(text, /brokenThumbs\.value\.has\(value\)/)
+  // 不做 HEAD/预检：跨域 HEAD 会被 CORS 挡下，判断反而不准
+  assert.doesNotMatch(text, /method:\s*'HEAD'|fetch\([^)]*HEAD/)
+})
+
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
   const view = page()
   assert.match(view, /import \{[^}]*formatInZone[^}]*\} from '@\/utils\/format'/)

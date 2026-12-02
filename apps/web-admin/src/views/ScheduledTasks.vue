@@ -262,6 +262,19 @@
               <div class="images">
                 <div v-for="(url, index) in form.images" :key="index" class="image-item">
                   <div class="image-row">
+                    <div
+                      v-if="thumbVisible(url)"
+                      class="image-thumb"
+                      title="图片地址可达时显示缩略图；加载不了就收起"
+                    >
+                      <img
+                        :src="url.trim()"
+                        alt=""
+                        loading="lazy"
+                        referrerpolicy="no-referrer"
+                        @error="markThumbBroken(url)"
+                      />
+                    </div>
                     <el-input :model-value="url" :placeholder="IMAGE_URL_HINT"
                       @update:model-value="setImage(index, $event)" />
                     <el-button @click="removeImage(index)">移除</el-button>
@@ -586,6 +599,23 @@ function imageError(url: string): string {
   const value = (url || '').trim()
   if (!value) return ''
   return isValidHttpUrl(value) ? '' : '只收 1024 字符内的 http(s) 地址'
+}
+
+/**
+ * 缩略图只做"尽力而为"：外链能不能取到只有浏览器知道，这里不做 HEAD 探测——
+ * 跨域 HEAD 多半被 CORS 挡下，判断反而更不准；也避免让服务端替用户去抓任意地址。
+ */
+const brokenThumbs = ref<Set<string>>(new Set())
+
+function thumbVisible(url: string): boolean {
+  const value = (url || '').trim()
+  return isValidHttpUrl(value) && !brokenThumbs.value.has(value)
+}
+
+function markThumbBroken(url: string) {
+  const value = (url || '').trim()
+  if (!value) return
+  brokenThumbs.value = new Set(brokenThumbs.value).add(value)
 }
 
 /** 空时区按默认值处理（服务端落到 Asia/Shanghai），所以空串算合法。 */
@@ -1230,7 +1260,25 @@ onMounted(() => {
 
 .image-row {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+
+.image-thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  background: #fafbfc;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+
+.image-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .image-row :deep(.el-input) {
