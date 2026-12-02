@@ -23,6 +23,19 @@ test('列表时间按任务时区显示，悬停才看本机时间', () => {
   assert.doesNotMatch(text, /formatTime\(row\.last_fire_at\)\s*\}\}/)
 })
 
+test('级别在界面上只露中文档位，wire 值留在提交层', () => {
+  const text = page()
+  assert.match(text, /<el-radio-button value="info">普通<\/el-radio-button>/)
+  assert.match(text, /<el-radio-button value="warning">警告<\/el-radio-button>/)
+  assert.match(text, /<el-radio-button value="error">错误<\/el-radio-button>/)
+  assert.match(text, /levelLabel\(row\.level \|\| 'info'\)/)
+  assert.match(text, /levelLabel\(form\.level \|\| 'info'\)/)
+  const util = format()
+  assert.match(util, /info: '普通'/)
+  assert.match(util, /warning: '警告'/)
+  assert.match(util, /error: '错误'/)
+})
+
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
   const view = page()
   assert.match(view, /import \{[^}]*formatInZone[^}]*\} from '@\/utils\/format'/)

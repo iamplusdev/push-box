@@ -21,6 +21,18 @@ export function formatInZone(ts: number | null | undefined, zone: string | null 
   }
 }
 
+const LEVEL_LABELS: Record<string, string> = {
+  info: '普通',
+  warning: '警告',
+  error: '错误'
+}
+
+/** 界面上只露中文档位；wire 值（info/warning/error）留在载荷与筛选条件里。 */
+export function levelLabel(level: string | null | undefined): string {
+  const key = (level || '').toLowerCase()
+  return LEVEL_LABELS[key] || level || ''
+}
+
 /** 级别上限用颜色标签区分：error 红、warn 橙、info 绿。 */
 export function levelTagType(level: string): 'success' | 'warning' | 'danger' | 'info' {
   switch ((level || '').toLowerCase()) {

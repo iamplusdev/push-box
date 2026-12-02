@@ -61,7 +61,7 @@
       <el-table-column label="级别" width="80" align="center">
         <template #default="{ row }">
           <el-tag :type="levelTagType(row.level || 'info')" size="small">
-            {{ row.level || 'info' }}
+            {{ levelLabel(row.level || 'info') }}
           </el-tag>
         </template>
       </el-table-column>
@@ -207,9 +207,9 @@
             </el-form-item>
             <el-form-item label="级别">
               <el-radio-group v-model="form.level">
-                <el-radio-button value="info">info</el-radio-button>
-                <el-radio-button value="warning">warning</el-radio-button>
-                <el-radio-button value="error">error</el-radio-button>
+                <el-radio-button value="info">普通</el-radio-button>
+                <el-radio-button value="warning">警告</el-radio-button>
+                <el-radio-button value="error">错误</el-radio-button>
               </el-radio-group>
               <span class="hint">最终生效级别仍受频道上限截断</span>
             </el-form-item>
@@ -391,7 +391,7 @@
         <div class="preview-bubble">
           <div class="preview-sender">
             <el-tag size="small" :type="levelTagType(form.level || 'info')" effect="plain">
-              {{ form.level || 'info' }}
+              {{ levelLabel(form.level || 'info') }}
             </el-tag>
             <span>{{ form.senderName || '（未填发送者）' }}</span>
             <span class="preview-sender-id pb-mono">sender_id：{{ form.senderId || 'scheduled' }}</span>
@@ -427,7 +427,7 @@ import {
 import type { ScheduledTaskInput, ScheduledTaskPreview } from '@/api/scheduledTasks'
 import { getChannels } from '@/api/channels'
 import type { Channel, ScheduledTask } from '@/api/types'
-import { formatInZone, formatTime, levelTagType } from '@/utils/format'
+import { formatInZone, formatTime, levelLabel, levelTagType } from '@/utils/format'
 
 const PAGE_SIZE = 20
 
