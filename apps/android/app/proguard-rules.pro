@@ -1,108 +1,35 @@
-# PushBox ProGuard/R8 混淆规则
-# 保护加密逻辑、Room 实体和反射调用类
+# PushBox R8 规则（release）
+#
+# 只保留"运行期按名字查找、或必须保持外部可见形状"的类；其余交给 R8 的引用分析：
+# - Room 生成的 <Database>_Impl 由 Class.forName 加载 → room-runtime 自带 consumer 规则；
+# - Worker 由 WorkManager 按类名恢复 → work-runtime 自带 consumer 规则；
+# - App / MainActivity / PushService 由 manifest 声明 → AGP 的 aapt keep 规则。
+# 所以这里只剩加密库与崩溃栈可读性两块。改动后需重跑 :app:assembleRelease，
+# 并在 mapping.txt 里确认上述按名加载的类没有被改名。
 
-# ========================================
-# 1. 保留 BouncyCastle 加密库（核心安全依赖）
-# ========================================
+# ---- 加密 ----
+# pbcore 直接 import X25519/Ed25519/HKDF 的实现，理论上可按引用裁剪；
+# 但 bcprov 是签名 jar、内部实现互相引用密集，整包保留换取稳定，这是安全核心依赖。
 -keep class org.bouncycastle.** { *; }
 -dontwarn org.bouncycastle.**
 
-# ========================================
-# 2. 保留 Room 数据库实体和 DAO
-# ========================================
--keep @androidx.room.Entity class *
--keepclassmembers class * {
-    @androidx.room.* <fields>;
-}
--keep @androidx.room.Dao interface *
--keepclassmembers interface * {
-    @androidx.room.* <methods>;
-}
-
-# 保留 Room 生成的实现类
--keep class * implements androidx.room.RoomDatabase
--keep class * extends androidx.room.RoomDatabase
-
-# ========================================
-# 3. 保留 Kotlin 数据类和序列化相关
-# ========================================
--keep class cn.iamplus.pushbox.data.** { *; }
--keepclassmembers class cn.iamplus.pushbox.data.** {
-    <fields>;
-}
-
-# Kotlin 标准库反射支持
--keep class kotlin.Metadata { *; }
--keepclassmembers class * {
-    @kotlin.Metadata <methods>;
-}
-
-# ========================================
-# 4. 保留 Compose UI 组件（防止运行时崩溃）
-# ========================================
--keep class androidx.compose.** { *; }
--dontwarn androidx.compose.**
-
-# 保留自定义 Composable 函数签名
--keepclassmembers class * {
-    @androidx.compose.runtime.Composable <methods>;
-}
-
-# ========================================
-# 5. 保留网络 API 模型（JSON 序列化）
-# ========================================
--keep class cn.iamplus.pushbox.net.** { *; }
--keepclassmembers class cn.iamplus.pushbox.net.** {
-    <fields>;
-}
-
-# 如果使用了 Gson/Moshi/Kotlinx Serialization，取消注释以下行：
-# -keepattributes *Annotation*
-# -keep class * implements java.io.Serializable
-
-# ========================================
-# 6. 保留日志和异常信息（便于调试）
-# ========================================
--keepclassmembers class * {
-    @android.util.Log <methods>;
-}
-
-# 保留异常堆栈中的类名和方法名
+# ---- 崩溃栈可读性（配合 mapping.txt 用 retrace 还原） ----
 -keepattributes SourceFile,LineNumberTable
 -keepattributes *Annotation*
 
-# ========================================
-# 7. 保留反射调用的类
-# ========================================
--keep class cn.iamplus.pushbox.MainActivity
--keep class cn.iamplus.pushbox.App
--keep class cn.iamplus.pushbox.push.PushService
-
-# BiometricManager 相关
--keep class androidx.biometric.** { *; }
-
-# ========================================
-# 8. 优化设置
-# ========================================
-# 启用 aggressive 优化（减小 APK 体积）
--optimizations !code/simplification/cast,!field/*,!class/merging/*
--optimizationpasses 5
-
-# 移除未使用的代码
+# ---- 日志 ----
+# release 里去掉 verbose/debug/info，保留 warn/error
 -assumenosideeffects class android.util.Log {
     public static *** v(...);
     public static *** d(...);
     public static *** i(...);
 }
 
-# 移除调试日志（release 构建）
+# release 面向 API 26+（minSdk 26），收紧 R8 对旧版本分支的判断
 -assumevalues class android.os.Build$VERSION {
     public static final int SDK_INT return 26..36;
 }
 
-# ========================================
-# 9. 忽略无害警告
-# ========================================
+# ---- 无害告警 ----
 -dontnote okhttp3.**
--dontnote retrofit2.**
 -dontnote kotlinx.coroutines.**
