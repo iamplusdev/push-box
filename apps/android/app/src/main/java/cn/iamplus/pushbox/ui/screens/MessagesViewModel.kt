@@ -4,10 +4,13 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.sqlite.db.SimpleSQLiteQuery
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.data.ConversationRow
 import cn.iamplus.pushbox.data.Identity
 import cn.iamplus.pushbox.data.MessageRow
+import cn.iamplus.pushbox.data.SEARCH_MESSAGES_SQL
+import cn.iamplus.pushbox.data.SearchIndex
 import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.ui.ImageCache
 import kotlinx.coroutines.CancellationException
@@ -131,7 +134,15 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
         conversationMessages(queries) { q ->
             // 搜索要的是整段历史里的命中项，不受时间线窗口约束
             if (q != null) {
-                app.dao.messagesFlow(channelNo, senderId, q)
+                // 倒排先把候选缩到很小，再用 LIKE 校验 bigram 不保证的连续性。
+                // 单字/无索引字符的查询拿不到 MATCH 表达式，退回 LIKE 全表（与旧版语义一致）。
+                val match = SearchIndex.matchOf(q)
+                if (match == null) {
+                    app.dao.messagesFlow(channelNo, senderId, q)
+                } else {
+                    app.dao.messagesSearch(SimpleSQLiteQuery(SEARCH_MESSAGES_SQL,
+                        arrayOf(channelNo, senderId, match, q, q, q)))
+                }
             } else {
                 window.flatMapLatest { w ->
                     if (w?.isFor(channelNo, senderId) != true) emptyFlow()

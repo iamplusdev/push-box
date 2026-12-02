@@ -3,11 +3,13 @@ package cn.iamplus.pushbox
 import android.content.Context
 import android.os.SystemClock
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import cn.iamplus.pushbox.data.IdentityStore
 import cn.iamplus.pushbox.data.PinHash
 import cn.iamplus.pushbox.data.PushBoxDatabase
+import cn.iamplus.pushbox.data.SearchIndex
 import cn.iamplus.pushbox.notify.Notifier
 import cn.iamplus.pushbox.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
@@ -269,9 +271,16 @@ class App : android.app.Application() {
         identity = IdentityStore(this)
         db = Room.databaseBuilder(this, PushBoxDatabase::class.java, "pushbox.db")
             .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                MIGRATION_6_7)
+                MIGRATION_6_7, MIGRATION_7_8)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onCreate(db: SupportSQLiteDatabase) {
+                    // 新装库不跑迁移：倒排表与触发器在这里一次建齐
+                    createSearchIndex(db)
+                }
+            })
             .fallbackToDestructiveMigration()
             .build()
+        scope.launch { backfillSearchIndex() }
         notifier = Notifier(this)
         http = OkHttpClient.Builder()
             .callTimeout(30, TimeUnit.SECONDS)
@@ -329,6 +338,20 @@ class App : android.app.Application() {
                     cn.iamplus.pushbox.net.UpdateApi.isNewer(latest.version, cur.versionName)) {
                     pendingUpdate.value = latest
                 }
+            }
+        }
+    }
+
+    /**
+     * §7.4 老库升级后 search_grams 全是 NULL：后台按批补算，触发器会把补好的串同步进倒排表。
+     * 失败（IO/关库）就停，下一次冷启会从剩下的 NULL 接着补——这里不需要重试队列。
+     */
+    private suspend fun backfillSearchIndex() {
+        runCatching {
+            while (true) {
+                val batch = db.dao().messagesWithoutSearchGrams(SEARCH_BACKFILL_BATCH)
+                if (batch.isEmpty()) break
+                for (row in batch) db.dao().setSearchGrams(row.msgId, SearchIndex.gramsOf(row))
             }
         }
     }
@@ -402,6 +425,37 @@ class App : android.app.Application() {
                     "ON messages(channel_no, sender_id, created_at, seq)")
             }
         }
+
+        // v7→v8：会话内搜索的 bigram 倒排。老行的索引串留 NULL，由启动时的后台补算填上
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN search_grams TEXT")
+                createSearchIndex(db)
+            }
+        }
+
+        /**
+         * §7.4 搜索倒排：FTS4 表 + 三条同步触发器。新装走 Room 的 onCreate 回调，
+         * 升级走 v7→v8 迁移，两条路共用这一份 SQL，不能各写一遍。
+         * msg_id 用 notindexed：它是主键不是正文，进了索引反而会被搜索词误命中。
+         */
+        private fun createSearchIndex(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts4(" +
+                "msg_id, search_grams, notindexed=msg_id, tokenize=unicode61)")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN " +
+                "INSERT INTO messages_fts(docid, msg_id, search_grams) " +
+                "VALUES (new.rowid, new.msg_id, COALESCE(new.search_grams, '')); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS messages_fts_au " +
+                "AFTER UPDATE OF search_grams ON messages BEGIN " +
+                "DELETE FROM messages_fts WHERE docid = old.rowid; " +
+                "INSERT INTO messages_fts(docid, msg_id, search_grams) " +
+                "VALUES (new.rowid, new.msg_id, COALESCE(new.search_grams, '')); END")
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN " +
+                "DELETE FROM messages_fts WHERE docid = old.rowid; END")
+        }
+
+        /** 老库补索引的批大小：一批一次事务内的几十条 UPDATE，既能推进也不长时间占库。 */
+        private const val SEARCH_BACKFILL_BATCH = 200
 
         fun get(context: Context): App = context.applicationContext as App
     }

@@ -9,7 +9,9 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.RawQuery
 import androidx.room.Transaction
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -50,6 +52,11 @@ data class MessageRow(
      * 详情页要显示"展开全文"并按 msg_id 回捞服务端全文。
      */
     @ColumnInfo(name = "truncated") val truncated: Boolean = false,
+    /**
+     * §7.4 会话内搜索的 bigram 索引串（见 [SearchIndex.gramsOf]）。
+     * NULL = 老库尚未回填；空串 = 已算过但没有可索引字符。两者都让查询退回 LIKE。
+     */
+    @ColumnInfo(name = "search_grams") val searchGrams: String? = null,
 )
 
 /** 解析 `idx:status` 逗号串。畸形项（无冒号、槽号非数字）直接跳过，不让一列脏数据毁掉整条消息。 */
@@ -259,9 +266,33 @@ interface PushBoxDao {
         updateMedia(msgId, status, count, mergeSlotBlob(row.mediaSlots, slots))
     }
 
-    /** §5.3 全文回捞成功后落库：换回未截断正文并清掉 truncated，"展开全文"按钮随即消失。 */
-    @Query("UPDATE messages SET body = :body, truncated = 0 WHERE msg_id = :msgId")
-    suspend fun setFulltext(msgId: String, body: String)
+    /**
+     * §5.3 全文回捞成功后落库：换回未截断正文并清掉 truncated，"展开全文"按钮随即消失。
+     * 正文变了索引串也要跟着变，否则全文里的关键词搜不到。
+     */
+    @Query("UPDATE messages SET body = :body, truncated = 0, search_grams = :grams WHERE msg_id = :msgId")
+    suspend fun applyFulltext(msgId: String, body: String, grams: String)
+
+    /** 先读旧行拿到标题/摘要，再按新正文重算索引串。 */
+    @Transaction
+    suspend fun setFulltext(msgId: String, body: String) {
+        val row = messageById(msgId) ?: return
+        applyFulltext(msgId, body, SearchIndex.gramsOf(row.copy(body = body)))
+    }
+
+    /**
+     * §7.4 会话内搜索：走 bigram 倒排缩小候选，再用 LIKE 校验连续性。
+     * messages_fts 由迁移/onCreate 手工建、不是 Room 实体，所以只能 RawQuery。
+     */
+    @RawQuery(observedEntities = [MessageRow::class])
+    fun messagesSearch(query: SupportSQLiteQuery): Flow<List<MessageRow>>
+
+    /** 升级后老行的索引串是 NULL：每次取一批补算，直到扫不到为止。 */
+    @Query("SELECT * FROM messages WHERE search_grams IS NULL LIMIT :limit")
+    suspend fun messagesWithoutSearchGrams(limit: Int): List<MessageRow>
+
+    @Query("UPDATE messages SET search_grams = :grams WHERE msg_id = :msgId")
+    suspend fun setSearchGrams(msgId: String, grams: String)
 
     @Query("SELECT COUNT(*) FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId")
     suspend fun messagesRemaining(channelNo: String, senderId: String): Int
@@ -388,7 +419,12 @@ interface PushBoxDao {
      */
     @Transaction
     suspend fun apply(message: MessageRow, displayName: String, asRead: Boolean = false): Boolean {
-        if (insertIgnore(if (asRead) message.copy(readState = 1) else message) == 0L) return false
+        // 索引串在这里一次算好；insertIgnore 命中重复行时不落库，重算也就白算一次
+        val indexed = message.copy(
+            readState = if (asRead) 1 else message.readState,
+            searchGrams = SearchIndex.gramsOf(message),
+        )
+        if (insertIgnore(indexed) == 0L) return false
         bumpConversation(message.channelNo, message.senderId, displayName, message.seq,
             message.createdAt, message.summary ?: message.title, unreadDelta = if (asRead) 0 else 1)
         ensureCursor()
@@ -400,7 +436,7 @@ interface PushBoxDao {
     }
 }
 
-@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class], version = 7,
+@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class], version = 8,
     exportSchema = false)
 abstract class PushBoxDatabase : androidx.room.RoomDatabase() {
     abstract fun dao(): PushBoxDao
