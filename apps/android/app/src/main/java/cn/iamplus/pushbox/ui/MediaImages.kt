@@ -69,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -115,20 +116,22 @@ object ImageCache {
         File(diskDir(context), key.hashCode().toString(16))
 
     /** 取一张图：内存 → 磁盘 → 网络。thumb=true 优先缩略图。失败返回 null，调用方显示占位。 */
-    suspend fun load(msgId: String, idx: Int, thumb: Boolean): Bitmap? {
-        val bmp = loadBitmap(msgId, idx, thumb) ?: return null
+    suspend fun load(msgId: String, idx: Int, thumb: Boolean,
+        maxSidePx: Int = MAX_DECODE_SIDE): Bitmap? {
+        val bmp = loadBitmap(msgId, idx, thumb, maxSidePx) ?: return null
         rememberRatio(msgId, idx, bmp.width.toFloat() / bmp.height)
         return bmp
     }
 
-    private suspend fun loadBitmap(msgId: String, idx: Int, thumb: Boolean): Bitmap? {
+    private suspend fun loadBitmap(msgId: String, idx: Int, thumb: Boolean,
+        maxSidePx: Int): Bitmap? {
         val app = App.current
         val context = app.applicationContext
         val key = "$msgId#$idx#${if (thumb) 't' else 'f'}"
         mem.get(key)?.let { return it }
         val fromDisk = withContext(Dispatchers.IO) {
             val f = diskFile(context, key)
-            if (f.length() > 0) BitmapFactory.decodeFile(f.absolutePath) else null
+            if (f.length() > 0) decodeFileScaled(f, maxSidePx) else null
         }
         if (fromDisk != null) {
             mem.put(key, fromDisk)
@@ -138,7 +141,7 @@ object ImageCache {
         return try {
             val bytes = PushBoxApi(identity.baseUrl, app.http)
                 .fetchMedia(identity, msgId, idx, thumb)
-            val bmp = withContext(Dispatchers.IO) { decode(bytes) } ?: return null
+            val bmp = withContext(Dispatchers.IO) { decode(bytes, maxSidePx) } ?: return null
             withContext(Dispatchers.IO) {
                 runCatching {
                     diskFile(context, key).writeBytes(bytes)
@@ -164,19 +167,34 @@ object ImageCache {
         mem.get(key)?.let { return it }
         val f = diskFile(context, key)
         if (f.length() <= 0) return null
-        val bmp = BitmapFactory.decodeFile(f.absolutePath) ?: return null
+        // 通知栏只画一张小图，没必要按全屏边长整图解码
+        val bmp = decodeFileScaled(f, NOTIFY_DECODE_SIDE) ?: return null
         mem.put(key, bmp)
         return bmp
     }
 
-    private fun decode(bytes: ByteArray): Bitmap? {
+    private fun decode(bytes: ByteArray, maxSidePx: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        var sample = 1
-        val req = 1080
-        while (bounds.outWidth / sample > req || bounds.outHeight / sample > req) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds, maxSidePx) }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    /** 磁盘那条路同样先读 bounds：缓存的是原字节，不采样就是每张图都按原尺寸解进内存。 */
+    private fun decodeFileScaled(file: File, maxSidePx: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds, maxSidePx) }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    /** 采样只取 2 的幂：BitmapFactory 的 inSampleSize 只认这个，结果可能是目标的 1–2 倍。 */
+    private fun sampleFor(bounds: BitmapFactory.Options, maxSidePx: Int): Int {
+        var sample = 1
+        while (bounds.outWidth / sample > maxSidePx || bounds.outHeight / sample > maxSidePx) {
+            sample *= 2
+        }
+        return sample
     }
 
     /**
@@ -238,6 +256,12 @@ object ImageCache {
     }
 
     private const val MAX_DISK_BYTES = 128L * 1024 * 1024
+
+    /** 全屏原图的解码上限（与旧行为一致：再大也不超过 1080）。 */
+    internal const val MAX_DECODE_SIDE = 1080
+
+    /** 通知栏那张小图的上限：锁屏/通知里的图片缩略本来就画不满一屏。 */
+    private const val NOTIFY_DECODE_SIDE = 512
 }
 
 /** 一张缩略图的四种结局：还在取、取到了、本机这次没取到、服务端说这张已经不会再有了。 */
@@ -267,12 +291,18 @@ fun MediaImage(msgId: String, idx: Int, count: Int = 1, mediaStatus: String? = n
     val own = slotStatus(idx)
     val gone = slotGone(own, mediaStatus)
     val fetching = !gone && own != null && own != "ready"
+    // 目标边长按这一格实际画多大再留 2× 余量：88dp 的格子在 3x 屏上约 260px，
+    // 原来一律按 1080 解，每格多占十几倍内存。密度变化会进 produceState 的键，重新采样。
+    val maxSidePx = with(LocalDensity.current) {
+        ((if (single) SINGLE_MAX_WIDTH else cell).toPx() * 2).toInt()
+            .coerceIn(1, ImageCache.MAX_DECODE_SIDE)
+    }
     val outcome by produceState<LoadOutcome>(LoadOutcome.Loading, msgId, idx, attempt, own,
-        mediaStatus) {
+        mediaStatus, maxSidePx) {
         value = when {
             gone -> LoadOutcome.Gone
             fetching -> LoadOutcome.Loading
-            else -> ImageCache.load(msgId, idx, true)?.let { LoadOutcome.Ready(it) }
+            else -> ImageCache.load(msgId, idx, true, maxSidePx)?.let { LoadOutcome.Ready(it) }
                 ?: LoadOutcome.Missing
         }
     }
