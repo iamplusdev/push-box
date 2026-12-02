@@ -931,39 +931,43 @@ internal fun renderRichText(text: String): AnnotatedString {
     val codeColor = MaterialTheme.colorScheme.onSurface
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val context = LocalContext.current
-    val md = buildAnnotatedString {
-        var cursor = 0
-        INLINE_MD.findAll(text).forEach { m ->
-            if (m.range.first > cursor) append(text.substring(cursor, m.range.first))
-            val g = m.groups
-            when {
-                g[1] != null -> {
-                    pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
-                    append(g[1]!!.value); pop()
+    // 气泡每次重组都会走到这里；正文不变时 AnnotatedString 是纯函数的产物，没必要重拼。
+    // 主题色与 context 是拼接结果的一部分，跟着进键。
+    return remember(text, linkColor, codeColor, codeBg, context) {
+        val md = buildAnnotatedString {
+            var cursor = 0
+            INLINE_MD.findAll(text).forEach { m ->
+                if (m.range.first > cursor) append(text.substring(cursor, m.range.first))
+                val g = m.groups
+                when {
+                    g[1] != null -> {
+                        pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                        append(g[1]!!.value); pop()
+                    }
+                    g[2] != null -> {
+                        pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = codeColor,
+                            background = codeBg))
+                        append(g[2]!!.value); pop()
+                    }
                 }
-                g[2] != null -> {
-                    pushStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = codeColor,
-                        background = codeBg))
-                    append(g[2]!!.value); pop()
-                }
+                cursor = m.range.last + 1
             }
-            cursor = m.range.last + 1
+            if (cursor < text.length) append(text.substring(cursor))
         }
-        if (cursor < text.length) append(text.substring(cursor))
+        // 在拼好的整串上扫 URL：Builder.toString() 是 Any 的调试串，得先拿到 AnnotatedString 再扫
+        val out = AnnotatedString.Builder(md)
+        INLINE_URL.findAll(md.text).forEach { m ->
+            val url = trimUrlTail(m.value)
+            if (url.isEmpty()) return@forEach
+            val start = m.range.first
+            val end = start + url.length
+            out.addStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                start, end)
+            out.addLink(LinkAnnotation.Clickable(tag = "url",
+                linkInteractionListener = { openUrl(context, url) }), start, end)
+        }
+        out.toAnnotatedString()
     }
-    // 在拼好的整串上扫 URL：Builder.toString() 是 Any 的调试串，得先拿到 AnnotatedString 再扫
-    val out = AnnotatedString.Builder(md)
-    INLINE_URL.findAll(md.text).forEach { m ->
-        val url = trimUrlTail(m.value)
-        if (url.isEmpty()) return@forEach
-        val start = m.range.first
-        val end = start + url.length
-        out.addStyle(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
-            start, end)
-        out.addLink(LinkAnnotation.Clickable(tag = "url",
-            linkInteractionListener = { openUrl(context, url) }), start, end)
-    }
-    return out.toAnnotatedString()
 }
 
 /** 中文正文里地址常直接接句号/顿号（"文档在https://x.y/z。"），这些标点不属于地址。 */
@@ -973,8 +977,10 @@ internal fun trimUrlTail(url: String): String =
 /** §7.4/§9.2 轻量 Markdown：标题/列表/引用/代码块(横向滚动)/表格/段落；内联沿用 renderRichText。 */
 @Composable
 internal fun MarkdownBody(text: String) {
+    // 分块解析是纯函数，气泡每重组一次就整段重切太亏；正文变了才重来。
+    val blocks = remember(text) { parseMarkdownBlocks(text) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        parseMarkdownBlocks(text).forEach { block ->
+        blocks.forEach { block ->
             when (block) {
                 is MdBlock.Paragraph -> Text(renderRichText(block.text),
                     style = MaterialTheme.typography.bodyLarge,
