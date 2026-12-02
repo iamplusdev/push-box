@@ -884,11 +884,12 @@ public class MediaStripTest
             MediaStrip.Realize(pending);
             Sta.PumpUntil(() => Text(Cell(pending, 0)) == "图片加载中");
 
-            // 这一格压根没有图源：文案留空、也不给重试（重试变不出图源来），由会话行的首字头像继续顶着
+            // 这一格压根没有图源：文案留空、也不给重试（重试变不出图源来），由会话行的首字头像继续顶着。
+            // 等的是"最后那一句空文案"而不是"槽里有子了"：填槽先摆一行"加载中…"，
+            // 解码在池上，那行在回来后才会被换掉——按"有子"等会当场看到加载中那一句
             var none = MediaStrip.Build(1, _ => Task.FromResult(new MediaAsset(MediaState.NoSource)), Style);
             MediaStrip.Realize(none);
-            Sta.PumpUntil(() => Cell(none, 0).Child is not null);
-            Assert.Equal(string.Empty, Text(Cell(none, 0)));
+            Sta.PumpUntil(() => Text(Cell(none, 0)) == string.Empty);
             Assert.Null(((TextBlock)Cell(none, 0).Child).ToolTip);
         });
     }
