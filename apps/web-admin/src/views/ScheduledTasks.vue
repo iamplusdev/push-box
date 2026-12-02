@@ -169,7 +169,10 @@
 
       <el-form :model="form" label-width="90px" class="task-form">
         <el-tabs v-model="formTab" class="form-tabs">
-          <el-tab-pane label="基本" name="basic">
+          <el-tab-pane name="basic">
+            <template #label>
+              <span class="tab-label">基本<span v-if="basicError.length" class="tab-dot" /></span>
+            </template>
             <el-form-item label="任务名">
               <el-input v-model="form.name" maxlength="64" placeholder="例如：每日晨报" />
             </el-form-item>
@@ -218,7 +221,10 @@
             </el-form-item>
           </el-tab-pane>
 
-          <el-tab-pane label="内容" name="content">
+          <el-tab-pane name="content">
+            <template #label>
+              <span class="tab-label">内容<span v-if="contentError.length" class="tab-dot" /></span>
+            </template>
             <el-form-item label="正文" required>
               <el-input
                 v-model="form.content"
@@ -253,10 +259,13 @@
             </el-form-item>
             <el-form-item label="图片外链">
               <div class="images">
-                <div v-for="(url, index) in form.images" :key="index" class="image-row">
-                  <el-input :model-value="url" :placeholder="IMAGE_URL_HINT"
-                    @update:model-value="setImage(index, $event)" />
-                  <el-button @click="removeImage(index)">移除</el-button>
+                <div v-for="(url, index) in form.images" :key="index" class="image-item">
+                  <div class="image-row">
+                    <el-input :model-value="url" :placeholder="IMAGE_URL_HINT"
+                      @update:model-value="setImage(index, $event)" />
+                    <el-button @click="removeImage(index)">移除</el-button>
+                  </div>
+                  <div v-if="imageError(url)" class="row-error">{{ imageError(url) }}</div>
                 </div>
                 <el-button
                   v-if="form.images.length < maxImages"
@@ -270,22 +279,30 @@
             </el-form-item>
           </el-tab-pane>
 
-          <el-tab-pane label="计划" name="schedule">
+          <el-tab-pane name="schedule">
+            <template #label>
+              <span class="tab-label">计划<span v-if="scheduleError.length" class="tab-dot" /></span>
+            </template>
             <el-form-item label="cron" required>
               <div class="cron-rows">
-                <div v-for="(_, index) in cronRows" :key="index" class="cron-row">
-                  <el-input v-model="cronRows[index]" placeholder="0 0 9 * * *" />
-                  <span v-if="rowNextFire(cronRows[index])" class="cron-row-next">
-                    下次 {{ rowNextFire(cronRows[index]) }}
-                  </span>
-                  <el-button
-                    link
-                    type="danger"
-                    :disabled="cronRows.length <= 1"
-                    @click="removeCronRow(index)"
-                  >
-                    删除
-                  </el-button>
+                <div v-for="(_, index) in cronRows" :key="index" class="cron-row-wrap">
+                  <div class="cron-row">
+                    <el-input v-model="cronRows[index]" placeholder="0 0 9 * * *" />
+                    <span v-if="rowNextFire(cronRows[index])" class="cron-row-next">
+                      下次 {{ rowNextFire(cronRows[index]) }}
+                    </span>
+                    <el-button
+                      link
+                      type="danger"
+                      :disabled="cronRows.length <= 1"
+                      @click="removeCronRow(index)"
+                    >
+                      删除
+                    </el-button>
+                  </div>
+                  <div v-if="cronLineError(cronRows[index])" class="row-error">
+                    {{ cronLineError(cronRows[index]) }}
+                  </div>
                 </div>
                 <el-button
                   v-if="cronRows.length < MAX_CRONS"
@@ -330,6 +347,9 @@
                   :value="z.value"
                 />
               </el-select>
+              <div v-if="!timezoneValid" class="row-error">
+                时区不合法：请填 IANA 时区名，例如 Asia/Shanghai、UTC
+              </div>
               <div class="field-hint">
                 cron 的「每天 09:00」和正文里的时间变量都按这个时区算；可以直接输入任意 IANA 时区名。
                 正文里写 ${timezone:其他区域} 不会生效——定时任务只认这里选的时区
@@ -337,7 +357,10 @@
             </el-form-item>
           </el-tab-pane>
 
-          <el-tab-pane label="发送者" name="sender">
+          <el-tab-pane name="sender">
+            <template #label>
+              <span class="tab-label">发送者<span v-if="senderError.length" class="tab-dot" /></span>
+            </template>
             <el-form-item label="发送者">
               <el-input v-model="form.senderName" maxlength="64" placeholder="显示名，可留空" />
             </el-form-item>
@@ -552,14 +575,84 @@ function cronLineError(line: string): string {
   return ''
 }
 
-function firstCronError(): { index: number; message: string } | null {
+/** 与调度器同一把尺子：只收 http(s)，最长 1024（与 sender_avatar 列宽一致）。 */
+function isValidHttpUrl(url: string): boolean {
+  return url.length <= 1024 && /^https?:\/\/\S+$/i.test(url)
+}
+
+/** 图片行的即时错误；空行不算错——它只是还没填，提交时会被过滤掉。 */
+function imageError(url: string): string {
+  const value = (url || '').trim()
+  if (!value) return ''
+  return isValidHttpUrl(value) ? '' : '只收 1024 字符内的 http(s) 地址'
+}
+
+/** 空时区按默认值处理（服务端落到 Asia/Shanghai），所以空串算合法。 */
+const timezoneValid = computed(() => {
+  const zone = (form.value.timezone || '').trim()
+  if (!zone) return true
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    return true
+  } catch (e) {
+    return false
+  }
+})
+
+/** 四组即时校验：Tab 上的红点、行内红字、保存前的统一拦截都读这一份。 */
+const basicError = computed(() => {
+  const out: string[] = []
+  const category = (form.value.category || '').trim()
+  if (category.length > 32) out.push(`分类不能超过 32 字，现在是 ${category.length} 字`)
+  if (!form.value.channelNo) out.push('请选择目标频道')
+  return out
+})
+
+const contentError = computed(() => {
+  const out: string[] = []
+  if (!form.value.content.trim()) out.push('正文不能为空')
+  const urls = form.value.images.map(url => url.trim()).filter(Boolean)
+  for (let i = 0; i < urls.length; i++) {
+    if (!isValidHttpUrl(urls[i])) out.push(`第 ${i + 1} 张图片只收 1024 字符内的 http(s) 地址`)
+  }
+  if (urls.length > maxImages.value) out.push(`图片最多 ${maxImages.value} 张`)
+  return out
+})
+
+const scheduleError = computed(() => {
+  const out: string[] = []
+  if (collectCrons().length === 0) out.push('cron 表达式必填')
   for (let i = 0; i < cronRows.value.length; i++) {
     const line = cronRows.value[i].trim()
     if (!line) continue
     const message = cronLineError(line)
-    if (message) return { index: i, message }
+    if (message) out.push(`第 ${i + 1} 条 cron：${message}`)
   }
-  return null
+  if (!timezoneValid.value) out.push('时区不合法：请填 IANA 时区名，例如 Asia/Shanghai、UTC')
+  return out
+})
+
+const senderError = computed(() => {
+  const avatar = (form.value.senderAvatar || '').trim()
+  if (avatar && !isValidHttpUrl(avatar)) {
+    return ['发送者头像只收 1024 字符内的 http(s) 地址']
+  }
+  return []
+})
+
+/** 预览与保存共用：先把人送到第一处出错的 Tab，再报那一条。 */
+function validateBeforeSubmit(): boolean {
+  const groups: [FormTab, string[]][] = [
+    ['basic', basicError.value],
+    ['content', contentError.value],
+    ['schedule', scheduleError.value],
+    ['sender', senderError.value]
+  ]
+  const first = groups.find(([, errors]) => errors.length > 0)
+  if (!first) return true
+  focusTab(first[0])
+  ElMessage.warning(first[1][0])
+  return false
 }
 
 function rowNextFire(cron: string) {
@@ -919,21 +1012,7 @@ async function handlePreview() {
   if (!(await ensureChannel())) {
     return
   }
-  if (!form.value.content.trim()) {
-    focusTab('content')
-    ElMessage.warning('正文不能为空')
-    return
-  }
-  const crons = collectCrons()
-  if (crons.length === 0) {
-    focusTab('schedule')
-    ElMessage.warning('cron 表达式必填')
-    return
-  }
-  const cronError = firstCronError()
-  if (cronError) {
-    focusTab('schedule')
-    ElMessage.warning(`第 ${cronError.index + 1} 条 cron：${cronError.message}`)
+  if (!validateBeforeSubmit()) {
     return
   }
   previewLoading.value = true
@@ -941,7 +1020,7 @@ async function handlePreview() {
     // 渲染留在服务端：Java 的 DateTimeFormatter 语法前端复刻不出来，两边一定会长歪
     const res: any = await previewScheduledTask({
       ...form.value,
-      cronExpr: crons.join('\n'),
+      cronExpr: collectCrons().join('\n'),
       images: form.value.images.filter(url => url.trim())
     })
     preview.value = res.preview
@@ -963,31 +1042,12 @@ async function handleSave() {
   if (!(await ensureChannel())) {
     return
   }
-  if (!form.value.content.trim()) {
-    focusTab('content')
-    ElMessage.warning('正文不能为空')
+  if (!validateBeforeSubmit()) {
     return
   }
   const crons = collectCrons()
-  if (crons.length === 0) {
-    focusTab('schedule')
-    ElMessage.warning('cron 表达式必填')
-    return
-  }
-  const cronError = firstCronError()
-  if (cronError) {
-    focusTab('schedule')
-    ElMessage.warning(`第 ${cronError.index + 1} 条 cron：${cronError.message}`)
-    return
-  }
-  // 分类是 allow-create 的下拉，没有 maxlength 可挡，超长只能在这儿拦：
-  // 服务端会静默截到 32 字，截出来的那个词和用户想写的就不是同一个分类了。
+  // 分类是 allow-create 的下拉，没有 maxlength 可挡，超长在上面的校验里拦过了
   const category = (form.value.category || '').trim()
-  if (category.length > 32) {
-    focusTab('basic')
-    ElMessage.warning('分类不能超过 32 字，现在是 ' + category.length + ' 字')
-    return
-  }
   const payload: ScheduledTaskInput = {
     ...form.value,
     cronExpr: crons.join('\n'),
@@ -1125,10 +1185,13 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
+.image-item {
+  margin-bottom: 8px;
+}
+
 .image-row {
   display: flex;
   gap: 8px;
-  margin-bottom: 8px;
 }
 
 .image-row :deep(.el-input) {
@@ -1140,6 +1203,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cron-row-wrap {
+  width: 100%;
 }
 
 .cron-row {
@@ -1175,6 +1242,26 @@ onMounted(() => {
   margin-left: 8px;
   font-size: var(--pb-font-label);
   color: var(--el-text-color-secondary);
+}
+
+.tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+}
+
+.row-error {
+  margin-top: 4px;
+  font-size: var(--pb-font-label);
+  line-height: var(--pb-line-label);
+  color: var(--el-color-danger);
 }
 
 .field-hint {

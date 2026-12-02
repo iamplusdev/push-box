@@ -42,8 +42,17 @@ test('秒级 cron 在保存/预览前被拦下，每分钟预设落在整分钟'
   assert.match(text, /\{ label: '每分钟', cron: '0 \* \* \* \* \*' \}/)
   assert.match(text, /function cronLineError\(line: string\)/)
   assert.match(text, /parts\[0\] !== '0'/)
-  // 预览与保存两条路都要过这道闸
-  assert.equal((text.match(/const cronError = firstCronError\(\)/g) || []).length, 2)
+  // 预览与保存两条路都走同一个校验入口（定义 1 处 + 调用 2 处）
+  assert.equal((text.match(/validateBeforeSubmit\(\)/g) || []).length, 3)
+})
+
+test('四组校验前移：Tab 红点、行内红字、时区预验', () => {
+  const text = page()
+  for (const name of ['basicError', 'contentError', 'scheduleError', 'senderError']) {
+    assert.match(text, new RegExp(`\\b${name}\\.length`), `${name} 没有挂到 Tab 红点上`)
+  }
+  assert.match(text, /class="row-error"/)
+  assert.match(text, /Intl\.DateTimeFormat\('en-US', \{ timeZone: zone \}\)/)
 })
 
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
