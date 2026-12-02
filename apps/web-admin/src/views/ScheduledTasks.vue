@@ -141,6 +141,7 @@
       :title="editingId ? '编辑定时任务' : '新建定时任务'"
       width="min(680px, 92vw)"
       :close-on-click-modal="false"
+      :before-close="handleDialogClose"
       @closed="resetDraft"
     >
       <el-collapse v-model="jsonPanel" class="json-panel">
@@ -383,7 +384,7 @@
         <div class="dialog-footer">
           <el-button :loading="previewLoading" @click="handlePreview">预览</el-button>
           <div>
-            <el-button @click="dialogVisible = false">取消</el-button>
+            <el-button @click="requestCloseDialog">取消</el-button>
             <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
           </div>
         </div>
@@ -726,6 +727,42 @@ function resetDraft() {
   formTab.value = 'basic'
 }
 
+/** 打开表单那一刻的快照；用户改动过就与它不等，关窗前要再问一句。 */
+const cleanSnapshot = ref('')
+
+function formSnapshot(): string {
+  return JSON.stringify({ form: form.value, cronRows: cronRows.value })
+}
+
+function markClean() {
+  cleanSnapshot.value = formSnapshot()
+}
+
+const dirty = computed(() => dialogVisible.value && formSnapshot() !== cleanSnapshot.value)
+
+function requestCloseDialog() {
+  handleDialogClose(() => {
+    dialogVisible.value = false
+  })
+}
+
+async function handleDialogClose(done: () => void) {
+  if (!dirty.value) {
+    done()
+    return
+  }
+  try {
+    await ElMessageBox.confirm('表单里有未保存的修改，关闭后会丢失。', '放弃修改？', {
+      type: 'warning',
+      confirmButtonText: '放弃修改',
+      cancelButtonText: '继续编辑'
+    })
+    done()
+  } catch (e) {
+    // 继续编辑：什么都不做，对话框保持打开
+  }
+}
+
 /** 校验没过时先把人送到出错的那一组，否则提示闪一下、字段还躺在看不见的 Tab 里。 */
 function focusTab(tab: FormTab) {
   formTab.value = tab
@@ -923,6 +960,7 @@ function openCreate() {
   form.value = emptyForm()
   cronRows.value = [DEFAULT_CRON]
   resetDraft()
+  markClean()
   dialogVisible.value = true
   // 频道可能在别处被删掉；打开表单时重拉一次，免得下拉里留着一条点了就 404 的旧值
   fetchChannels()
@@ -951,6 +989,7 @@ async function openEdit(row: ScheduledTask) {
     const lines = String(task.cron_expr || '').split(/\r?\n/).map((line: string) => line.trim()).filter(Boolean)
     cronRows.value = lines.length > 0 ? lines : [DEFAULT_CRON]
     resetDraft()
+    markClean()
     dialogVisible.value = true
     fetchChannels()
   } catch (e) {

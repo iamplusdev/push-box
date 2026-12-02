@@ -55,6 +55,17 @@ test('四组校验前移：Tab 红点、行内红字、时区预验', () => {
   assert.match(text, /Intl\.DateTimeFormat\('en-US', \{ timeZone: zone \}\)/)
 })
 
+test('关闭编辑弹窗先做脏检查：X/ESC/取消都走 before-close', () => {
+  const text = page()
+  assert.match(text, /:before-close="handleDialogClose"/)
+  assert.match(text, /function markClean\(\)/)
+  assert.match(text, /const dirty = computed\(/)
+  assert.match(text, /放弃修改/)
+  assert.match(text, /@click="requestCloseDialog"/)
+  // 两处打开表单都要在填完初始值后打点，否则一打开就是"有未保存修改"
+  assert.equal((text.match(/markClean\(\)/g) || []).length, 3)
+})
+
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
   const view = page()
   assert.match(view, /import \{[^}]*formatInZone[^}]*\} from '@\/utils\/format'/)
