@@ -78,6 +78,13 @@ public class ScheduledTaskService {
   private final ServerIdentity identity;
   private final int batchSize;
 
+  /**
+   * 连续失败几次自动停用。字段注入而不是构造参数：现有单测直接 new 这个类，
+   * 少一个构造参数就少一处调用点跟着改。
+   */
+  @Value("${pb.scheduled.max-failures:5}")
+  private int maxFailures = 5;
+
   public ScheduledTaskService(PbStore store, IngestService ingest, PbProperties props,
       ServerIdentity identity, @Value("${pb.scheduled.batch-size:50}") int batchSize) {
     this.store = store;
@@ -240,10 +247,12 @@ public class ScheduledTaskService {
   /** 已抢到时隙，投递一条消息并把结论写回任务行。 */
   private void fire(Row task, long slot, long now, ZoneId zone) {
     String taskId = task.getString("task_id");
+    int streak = intValue(task, "fail_streak", 0) + 1;
     Row channel = store.findChannel(task.getString("channel_no"));
     if (channel == null || channel.getLong("archived_at") != null) {
-      // 频道没了就自动停用：留着它每分钟失败一次只会刷屏日志
-      store.recordScheduledTaskRun(taskId, "failed", "频道已归档或不存在，任务已自动停用", null, 0, now);
+      // 频道没了就立即停用：留着它每分钟失败一次只会刷屏日志
+      store.recordScheduledTaskRun(taskId, "failed", "频道已归档或不存在，任务已自动停用", null, 0,
+          streak, now);
       log.warn("定时任务因频道不可用而停用 task_id={} channel={}", taskId,
           task.getString("channel_no"));
       return;
@@ -251,11 +260,34 @@ public class ScheduledTaskService {
     try {
       IngestResponse response = ingest.ingestInternal(channel,
           requestFor(task, channel, zone, slot, now, msgKey(taskId, slot)));
-      store.recordScheduledTaskRun(taskId, "ok", null, response.id(), 1, now);
+      store.recordScheduledTaskRun(taskId, "ok", null, response.id(), 1, 0, now);
     } catch (RuntimeException e) {
-      store.recordScheduledTaskRun(taskId, "failed", truncate(reason(e), 255), null, 1, now);
-      log.warn("定时任务投递失败 task_id={} slot={} 原因={}", taskId, slot, reason(e));
+      // 单次失败不停任务：正文超限这类问题改完就好。但连着失败到阈值就自动暂停，
+      // 免得一条坏任务每 15 秒刷一行失败日志，还把运维的注意力从别处拽走。
+      int limit = maxFailures();
+      boolean paused = streak >= limit;
+      store.recordScheduledTaskRun(taskId, "failed", failureError(e, streak, paused, limit), null,
+          paused ? 0 : 1, streak, now);
+      if (paused) {
+        log.warn("定时任务连续失败 {} 次，已自动暂停 task_id={} 原因={}", streak, taskId, reason(e));
+      } else {
+        log.warn("定时任务投递失败 task_id={} slot={} 连续={}/{} 原因={}", taskId, slot, streak, limit,
+            reason(e));
+      }
     }
+  }
+
+  /** 失败文案：暂停说明必须留在 255 列以内，不能被长原因截掉。 */
+  private static String failureError(RuntimeException e, int streak, boolean paused, int limit) {
+    if (!paused) {
+      return truncate(reason(e), 255);
+    }
+    String note = "（连续失败 " + streak + " 次，已达上限 " + limit + "，已自动暂停；改好后重新启用）";
+    return truncate(reason(e), Math.max(0, 255 - note.length())) + note;
+  }
+
+  private int maxFailures() {
+    return Math.max(1, maxFailures);
   }
 
   /**
@@ -576,6 +608,10 @@ public class ScheduledTaskService {
     out.put("last_result", task.getString("last_result"));
     out.put("last_error", task.getString("last_error"));
     out.put("last_msg_id", task.getString("last_msg_id"));
+    int failStreak = intValue(task, "fail_streak", 0);
+    out.put("fail_streak", failStreak);
+    // 停用可能是手动关的，也可能是连续失败自动暂停的；列表要能把这两种分开
+    out.put("auto_paused", intValue(task, "enabled", 1) == 0 && failStreak >= maxFailures());
     out.put("created_at", nullToZero(longValueRaw(task, "created_at")));
     out.put("updated_at", nullToZero(longValueRaw(task, "updated_at")));
     return out;

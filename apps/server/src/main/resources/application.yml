@@ -93,7 +93,8 @@ pb:
   # §14 日计数器回收（DailyCounterSweep）：只按天累计、从不回收的表跑一年就是每频道 365 行死字节。
   counters: { retention-days: 90, sweep-interval: 24h }
   # 定时推送扫描。扫表间隔决定触发精度（cron 到分以下不会更准），batch-size 限制单轮最多投递几条。
-  scheduled: { sweep-interval: 15s, sweep-initial-delay: 20s, batch-size: 50 }
+  # max-failures：连续失败到这条线自动停用，原因写进 last_error，管理台列表直接展示。
+  scheduled: { sweep-interval: 15s, sweep-initial-delay: 20s, batch-size: 50, max-failures: 5 }
   # D19 服务端全文搜索。fulltext=false 时一律 LIKE（临时绕开 ngram 索引问题用）；
   # max-limit 夹住客户端传的 limit，搜索是单条大查询，不能由客户端决定扫多少行。
   search: { fulltext: true, min-query-len: 1, max-limit: 200 }

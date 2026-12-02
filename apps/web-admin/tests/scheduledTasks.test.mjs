@@ -86,6 +86,16 @@ test('立即执行与另存副本：接口单列，副本默认停用', () => {
   assert.match(api, /\/admin\/scheduled-tasks\/\$\{taskId\}\/run-once/)
 })
 
+test('连续失败自动暂停：列表直接露原因', () => {
+  const text = page()
+  assert.match(text, /row\.auto_paused/)
+  assert.match(text, /class="paused-reason"/)
+  assert.match(text, /自动暂停/)
+  const types = read('src', 'api', 'types.ts')
+  assert.match(types, /fail_streak\?: number/)
+  assert.match(types, /auto_paused\?: boolean/)
+})
+
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
   const view = page()
   assert.match(view, /import \{[^}]*formatInZone[^}]*\} from '@\/utils\/format'/)

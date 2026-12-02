@@ -53,6 +53,10 @@ export interface ScheduledTask {
   last_result: string | null
   last_error: string | null
   last_msg_id: string | null
+  /** 连续失败次数；成功或重新启用会归零。 */
+  fail_streak?: number
+  /** 服务端判定：停用是连续失败到阈值自动做的，而不是手动关的。 */
+  auto_paused?: boolean
   created_at: number
   updated_at: number
 }

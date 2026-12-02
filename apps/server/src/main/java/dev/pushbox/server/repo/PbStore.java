@@ -1038,19 +1038,23 @@ public class PbStore {
         task.getLong("created_at"), task.getLong("updated_at"));
   }
 
-  /** 编辑任务：可改的载荷与调度字段整体覆盖，执行结果列（last_*）保留。 */
+  /**
+   * 编辑任务：可改的载荷与调度字段整体覆盖，执行结果列（last_*）保留。
+   * 编辑保存时若任务处于启用态，连续失败计数一并清零——理由同 {@link #setScheduledTaskEnabled}。
+   */
   public int updateScheduledTask(Row task) {
     return Db.updateBySql("""
         UPDATE scheduled_tasks SET channel_no = ?, name = ?, category = ?, title = ?, content = ?,
                level = ?, sender_name = ?, sender_id = ?, sender_avatar = ?, images_json = ?,
-               cron_expr = ?, timezone = ?, enabled = ?, next_fire_at = ?, updated_at = ?
+               cron_expr = ?, timezone = ?, enabled = ?,
+               fail_streak = IF(? = 1, 0, fail_streak), next_fire_at = ?, updated_at = ?
         WHERE task_id = ?""",
         task.getString("channel_no"), task.getString("name"), task.getString("category"),
         task.getString("title"),
         task.getString("content"), task.getString("level"), task.getString("sender_name"),
         task.getString("sender_id"), task.getString("sender_avatar"),
         task.getString("images_json"), task.getString("cron_expr"), task.getString("timezone"),
-        task.getInt("enabled"),
+        task.getInt("enabled"), task.getInt("enabled"),
         task.getLong("next_fire_at"), task.getLong("updated_at"), task.getString("task_id"));
   }
 
@@ -1070,11 +1074,16 @@ public class PbStore {
     return Db.updateBySql("DELETE FROM scheduled_tasks WHERE task_id = ?", taskId);
   }
 
-  /** 启停只动这三列：载荷与 last_* 执行结果都保持原样。 */
+  /**
+   * 启停只动这三列：载荷与 last_* 执行结果都保持原样。
+   * 重新启用时把连续失败计数清零——用户已经把任务打开了，下一次失败不该立刻又把它停回去。
+   */
   public int setScheduledTaskEnabled(String taskId, int enabled, long nextFireAt, long now) {
-    return Db.updateBySql(
-        "UPDATE scheduled_tasks SET enabled = ?, next_fire_at = ?, updated_at = ? WHERE task_id = ?",
-        enabled, nextFireAt, now, taskId);
+    return Db.updateBySql("""
+        UPDATE scheduled_tasks SET enabled = ?, next_fire_at = ?,
+               fail_streak = IF(? = 1, 0, fail_streak), updated_at = ?
+        WHERE task_id = ?""",
+        enabled, nextFireAt, enabled, now, taskId);
   }
 
   /**
@@ -1096,12 +1105,15 @@ public class PbStore {
         nextFireAt, expectedNextFireAt, now, taskId, expectedNextFireAt);
   }
 
-  /** 记回本次触发的结论；{@code enabled} 一并回写，用于"频道已归档就自动停用"这类止损。 */
+  /**
+   * 记回本次触发的结论；{@code enabled} 与 {@code failStreak} 一并回写，
+   * 用于"频道已归档就自动停用"与"连续失败达阈值自动暂停"这两类止损。
+   */
   public void recordScheduledTaskRun(String taskId, String result, String error, String msgId,
-      int enabled, long now) {
+      int enabled, int failStreak, long now) {
     Db.updateBySql("""
         UPDATE scheduled_tasks SET last_result = ?, last_error = ?, last_msg_id = ?, enabled = ?,
-               updated_at = ?
-        WHERE task_id = ?""", result, error, msgId, enabled, now, taskId);
+               fail_streak = ?, updated_at = ?
+        WHERE task_id = ?""", result, error, msgId, enabled, failStreak, now, taskId);
   }
 }

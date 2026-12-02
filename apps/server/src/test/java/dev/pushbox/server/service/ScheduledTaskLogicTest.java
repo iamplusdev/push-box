@@ -256,7 +256,7 @@ class ScheduledTaskLogicTest {
     assertThat(service.sweepOnce()).isZero();
     verify(ingest, never()).ingestInternal(any(), any());
     verify(store, never()).recordScheduledTaskRun(anyString(), anyString(), any(), any(), anyInt(),
-        anyLong());
+        anyInt(), anyLong());
   }
 
   @Test
@@ -279,7 +279,7 @@ class ScheduledTaskLogicTest {
     assertThat(sent.senderId()).isEqualTo("scheduled");
     assertThat(sent.msgKey()).isEqualTo(ScheduledTaskService.msgKey(TASK_ID, 1000L));
     verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("ok"), eq(null), eq("MSG-1"), eq(1),
-        anyLong());
+        eq(0), anyLong());
   }
 
   @Test
@@ -331,7 +331,7 @@ class ScheduledTaskLogicTest {
 
     verify(ingest, never()).ingestInternal(any(), any());
     verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("failed"), containsReason(), eq(null),
-        eq(0), anyLong());
+        eq(0), eq(1), anyLong());
   }
 
   @Test
@@ -346,7 +346,7 @@ class ScheduledTaskLogicTest {
     service.sweepOnce();
 
     verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("failed"), containsReason(), eq(null),
-        eq(0), anyLong());
+        eq(0), eq(1), anyLong());
   }
 
   @Test
@@ -361,7 +361,7 @@ class ScheduledTaskLogicTest {
 
     ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
     verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("failed"), reason.capture(), eq(null),
-        eq(1), anyLong());
+        eq(1), eq(1), anyLong());
     assertThat(reason.getValue()).contains("too_large");
   }
 
@@ -377,9 +377,9 @@ class ScheduledTaskLogicTest {
 
     assertThat(service.sweepOnce()).isEqualTo(2);
     verify(store).recordScheduledTaskRun(eq("01TASK000000000000000000"), eq("failed"), any(),
-        any(), anyInt(), anyLong());
+        any(), anyInt(), anyInt(), anyLong());
     verify(store).recordScheduledTaskRun(eq("01TASK000000000000000002"), eq("failed"), any(),
-        any(), anyInt(), anyLong());
+        any(), anyInt(), anyInt(), anyLong());
   }
 
   @Test
@@ -761,7 +761,7 @@ class ScheduledTaskLogicTest {
     // 这是"试用"，不是一次计划触发：时隙、last_*、启停都不该被改写
     verify(store, never()).claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong());
     verify(store, never()).recordScheduledTaskRun(anyString(), anyString(), any(), any(), anyInt(),
-        anyLong());
+        anyInt(), anyLong());
     verify(store, never()).setScheduledTaskEnabled(anyString(), anyInt(), anyLong(), anyLong());
   }
 
@@ -776,6 +776,82 @@ class ScheduledTaskLogicTest {
     assertThatThrownBy(() -> service.runOnce(TASK_ID))
         .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(400));
     verify(ingest, never()).ingestInternal(any(), any());
+  }
+
+  // ---------- 连续失败自动暂停 ----------
+
+  @Test
+  @DisplayName("⑲ 未到阈值的失败只累加计数，任务保持启用")
+  void failureBelowThresholdIncrementsStreak() {
+    Row task = dueTask(1000L);
+    task.set("fail_streak", 1);
+    when(store.dueScheduledTasks(anyLong(), anyInt())).thenReturn(List.of(task));
+    when(store.claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenThrow(ApiException.tooLarge());
+
+    service.sweepOnce();
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("failed"), reason.capture(), eq(null),
+        eq(1), eq(2), anyLong());
+    assertThat(reason.getValue()).doesNotContain("自动暂停");
+  }
+
+  @Test
+  @DisplayName("⑳ 连续失败到阈值：自动停用并把原因写进 last_error")
+  void failureAtThresholdAutoPauses() {
+    Row task = dueTask(1000L);
+    task.set("fail_streak", 4);
+    when(store.dueScheduledTasks(anyLong(), anyInt())).thenReturn(List.of(task));
+    when(store.claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenThrow(ApiException.tooLarge());
+
+    service.sweepOnce();
+
+    ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("failed"), reason.capture(), eq(null),
+        eq(0), eq(5), anyLong());
+    // 原因不能只剩一句"自动暂停"：得说清是连续失败，以及重新启用会清零
+    assertThat(reason.getValue()).contains("too_large").contains("连续失败 5 次").contains("自动暂停");
+  }
+
+  @Test
+  @DisplayName("㉑ 成功一次就把连续失败清零")
+  void successResetsStreak() {
+    Row task = dueTask(1000L);
+    task.set("fail_streak", 4);
+    when(store.dueScheduledTasks(anyLong(), anyInt())).thenReturn(List.of(task));
+    when(store.claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenReturn(new IngestResponse(true, "MSG-1", 7L,
+        "摘要", "none", 0, "info"));
+
+    service.sweepOnce();
+
+    verify(store).recordScheduledTaskRun(eq(TASK_ID), eq("ok"), eq(null), eq("MSG-1"), eq(1),
+        eq(0), anyLong());
+  }
+
+  @Test
+  @DisplayName("㉒ 列表视图回 fail_streak 与 auto_paused：手动停用不该被误标成自动暂停")
+  void viewDistinguishesAutoPauseFromManualDisable() {
+    Row paused = dueTask(1000L);
+    paused.set("enabled", 0);
+    paused.set("fail_streak", 5);
+    paused.set("last_error", "too_large（连续失败 5 次，已达上限 5，已自动暂停；改好后重新启用）");
+    Row manual = dueTask(2000L);
+    manual.set("enabled", 0);
+    manual.set("fail_streak", 2);
+    when(store.listScheduledTasks()).thenReturn(List.of(paused, manual));
+
+    List<Map<String, Object>> list = service.listAll();
+
+    assertThat(list.get(0).get("fail_streak")).isEqualTo(5);
+    assertThat(list.get(0).get("auto_paused")).isEqualTo(true);
+    assertThat(list.get(1).get("fail_streak")).isEqualTo(2);
+    assertThat(list.get(1).get("auto_paused")).isEqualTo(false);
   }
 
   // ---------- helpers ----------

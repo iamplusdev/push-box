@@ -87,9 +87,13 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="上次执行" width="120" align="center">
+      <el-table-column label="上次执行" width="200" align="center">
         <template #default="{ row }">
-          <el-tooltip v-if="row.last_error" :content="row.last_error" placement="top">
+          <template v-if="row.auto_paused">
+            <el-tag type="warning" size="small" effect="plain">自动暂停</el-tag>
+            <div class="paused-reason" :title="row.last_error">{{ row.last_error }}</div>
+          </template>
+          <el-tooltip v-else-if="row.last_error" :content="row.last_error" placement="top">
             <el-tag type="danger" size="small" effect="plain">失败</el-tag>
           </el-tooltip>
           <el-tag v-else-if="row.last_result === 'ok'" type="success" size="small" effect="plain">
@@ -1497,6 +1501,18 @@ onMounted(() => {
 .unset {
   color: var(--el-text-color-secondary);
   font-size: var(--pb-font-label);
+}
+
+.paused-reason {
+  max-width: 180px;
+  margin-top: 2px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--pb-font-label);
+  line-height: var(--pb-line-label);
+  color: var(--el-color-warning);
 }
 
 .table-footer {
