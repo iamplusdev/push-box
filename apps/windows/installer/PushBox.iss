@@ -8,7 +8,7 @@
 ; ① 全程 per-user、不弹 UAC：通知的 AUMID、pushbox: 协议、开机自启三处都写 HKCU，
 ;    身份/库/日志都在 %LOCALAPPDATA%\PushBox（§8.1、§8.2 第 40 条）。提升成管理员装会把它们
 ;    落到另一个用户的配置单元里 —— 表现为"通知不弹、托盘点了没反应"，而不是安装报错。
-; ② 装的是 self-contained 发布（194MB、269 个文件），所以目标机器**不需要**先装 .NET 8 桌面运行时；
+; ② 装的是 self-contained 发布（190MB、294 个文件；已剔除 11 套不读的 WPF 卫星资源），所以目标机器**不需要**先装 .NET 8 桌面运行时；
 ;    验收口径是"装到干净机器"，framework-dependent 那条路在干净机器上装成功、启动失败，不算过。
 ; ③ 卸载只删 {app} 里自己装进去的文件，**不碰** %LOCALAPPDATA%\PushBox：那里的 identity.json 是
 ;    DPAPI 绑当前用户的，日志与历史库删掉就没了；重装还要用它们认回同一个 Space。

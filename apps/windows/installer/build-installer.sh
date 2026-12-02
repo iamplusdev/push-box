@@ -5,7 +5,7 @@
 #   bash apps/windows/installer/build-installer.sh                # publish + 编译安装包
 #   bash apps/windows/installer/build-installer.sh --skip-publish # 只改 .iss 时重编一次
 #
-# 两步分开是有原因的：dotnet publish 出的是"269 个文件"，Inno 只是把它们压成一个 exe 并登记卸载信息。
+# 两步分开是有原因的：dotnet publish 出的是"294 个文件"，Inno 只是把它们压成一个 exe 并登记卸载信息。
 # 版本号从 PushBox.Windows.csproj 的 <Version> 读出来传给 ISCC —— 日志里"启动 {Version}"打的是程序集版本，
 # 安装包显示的是它，两处必须同一个数；在 .iss 里再抄一份就是等着有一天对不上。
 #
