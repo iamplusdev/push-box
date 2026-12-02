@@ -894,7 +894,9 @@ public partial class MainWindow : Window
             // 找"哪一条落在那个高度"，没有行高表只能从第一条开始一条条建出来量，51 行全建一遍。
             scroller?.ScrollToVerticalOffset(start);
             // 落底要走几个来回：面板的 extent 是按已量过的行估出来的，每落一次就把最后几行真建出来、
-            // 把估算修正一次，"量 → 落"得走到偏移不再变为止。
+            // 把估算修正一次。实测（debug，12 条）三趟 122.6 / 13.9 / 1.3 ms：前两趟在量行，
+            // 第三趟只是确认。试过"偏移稳定就收"：ScrollToEnd 的偏移要到下一趟布局才生效，
+            // 第二趟读到的仍是 0 会骗人早收、留下没落到底的一截；省不到 1.5 ms，保持三趟。
             var measure = Stopwatch.StartNew();
             for (var attempt = 0; attempt < 3; attempt++)
             {
