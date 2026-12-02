@@ -3,6 +3,24 @@ export function formatTime(ts: number | null | undefined): string {
   return new Date(ts).toLocaleString('zh-CN')
 }
 
+/**
+ * 按任务自己的时区显示时刻：标签写着 Asia/Tokyo，旁边再来一串本机时间就会互相打脸。
+ * 时区名非法或运行环境不认时退回本机时间，列表不至于整列变 '-'。
+ */
+export function formatInZone(ts: number | null | undefined, zone: string | null | undefined): string {
+  if (!ts) return '-'
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: zone || undefined,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false
+    }).format(new Date(ts))
+  } catch (e) {
+    return formatTime(ts)
+  }
+}
+
 /** 级别上限用颜色标签区分：error 红、warn 橙、info 绿。 */
 export function levelTagType(level: string): 'success' | 'warning' | 'danger' | 'info' {
   switch ((level || '').toLowerCase()) {

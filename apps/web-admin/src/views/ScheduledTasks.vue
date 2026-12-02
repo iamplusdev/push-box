@@ -76,7 +76,15 @@
       </el-table-column>
       <el-table-column label="下次触发" width="170">
         <template #default="{ row }">
-          <span class="pb-mono">{{ row.enabled === 1 ? formatTime(row.next_fire_at) : '-' }}</span>
+          <el-tooltip
+            :content="`本机时间 ${formatTime(row.next_fire_at)}`"
+            placement="top"
+            :disabled="row.enabled !== 1 || !row.next_fire_at"
+          >
+            <span class="pb-mono">{{
+              row.enabled === 1 ? formatInZone(row.next_fire_at, row.timezone) : '-'
+            }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="上次执行" width="120" align="center">
@@ -92,7 +100,13 @@
       </el-table-column>
       <el-table-column label="上次时间" width="170">
         <template #default="{ row }">
-          <span class="pb-mono">{{ formatTime(row.last_fire_at) }}</span>
+          <el-tooltip
+            :content="`本机时间 ${formatTime(row.last_fire_at)}`"
+            placement="top"
+            :disabled="!row.last_fire_at"
+          >
+            <span class="pb-mono">{{ formatInZone(row.last_fire_at, row.timezone) }}</span>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
@@ -413,7 +427,7 @@ import {
 import type { ScheduledTaskInput, ScheduledTaskPreview } from '@/api/scheduledTasks'
 import { getChannels } from '@/api/channels'
 import type { Channel, ScheduledTask } from '@/api/types'
-import { formatTime, levelTagType } from '@/utils/format'
+import { formatInZone, formatTime, levelTagType } from '@/utils/format'
 
 const PAGE_SIZE = 20
 
@@ -839,20 +853,6 @@ function addImage() {
 
 function removeImage(index: number) {
   form.value.images.splice(index, 1)
-}
-
-/** 预览里的触发时刻按任务自己的时区显示：标签写着 Asia/Tokyo，旁边再来个本机时间就会互相打脸。 */
-function formatInZone(ts: number, zone: string) {
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: zone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hour12: false
-    }).format(new Date(ts))
-  } catch (e) {
-    return formatTime(ts)
-  }
 }
 
 /**
