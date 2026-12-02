@@ -670,6 +670,17 @@ class ScheduledTaskLogicTest {
   }
 
   @Test
+  @DisplayName("⑬b 列表摘要按码点截断：第 80 个单元撞上代理对时往回退，不切出半个 emoji")
+  void contentHeadDoesNotSplitSurrogatePairs() {
+    String emoji = "😀";
+    String content = "a".repeat(79) + emoji + "尾巴";
+    // 老实现 substring(0,80) 会把 high surrogate 单独切下来；新实现停在 emoji 之前
+    assertThat(ScheduledTaskService.head(content, 80)).isEqualTo("a".repeat(79));
+    assertThat(ScheduledTaskService.head("短正文", 80)).isEqualTo("短正文");
+    assertThat(ScheduledTaskService.head(null, 80)).isEmpty();
+  }
+
+  @Test
   @DisplayName("⑭ 重新启用要按 cron 重算下次时间，否则任务会停在过去时隙上被下一轮立刻补发")
   void enablingRecomputesNextFireAt() {
     long slot = millis(LocalDateTime.of(2026, 1, 1, 9, 0, 0));

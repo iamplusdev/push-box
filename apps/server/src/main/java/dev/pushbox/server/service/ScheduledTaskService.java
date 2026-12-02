@@ -593,8 +593,7 @@ public class ScheduledTaskService {
       out.put("content", task.getString("content"));
       out.put("images", readImages(task));
     } else {
-      String content = task.getString("content");
-      out.put("content_head", content == null ? "" : content.substring(0, Math.min(80, content.length())));
+      out.put("content_head", head(task.getString("content"), 80));
     }
     out.put("level", nullToEmpty(task.getString("level")));
     out.put("sender_name", nullToEmpty(task.getString("sender_name")));
@@ -615,6 +614,23 @@ public class ScheduledTaskService {
     out.put("created_at", nullToZero(longValueRaw(task, "created_at")));
     out.put("updated_at", nullToZero(longValueRaw(task, "updated_at")));
     return out;
+  }
+
+  /**
+   * 列表摘要按码点截断：第 80 个 UTF-16 单元正好落在 emoji 的半个代理对时，
+   * substring 切出来的尾巴会在前端显示成""。码点边界往回退一步，最多少一个字。
+   */
+  static String head(String content, int maxCodeUnits) {
+    if (content == null || content.length() <= maxCodeUnits) {
+      return content == null ? "" : content;
+    }
+    int end = maxCodeUnits;
+    // 切点如果正好劈开代理对（前一个是 high、后一个是 low），往回退一格
+    if (Character.isHighSurrogate(content.charAt(end - 1))
+        && Character.isLowSurrogate(content.charAt(end))) {
+      end -= 1;
+    }
+    return content.substring(0, end);
   }
 
   private static String reason(Exception e) {

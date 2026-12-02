@@ -10,6 +10,10 @@
             :value="c"
           />
         </el-select>
+        <el-select v-model="sortBy" style="width: 150px">
+          <el-option label="按创建时间" value="created" />
+          <el-option label="按下次触发" value="next" />
+        </el-select>
         <el-input
           v-model="keyword"
           placeholder="搜索任务名 / 频道"
@@ -85,6 +89,9 @@
               row.enabled === 1 ? formatInZone(row.next_fire_at, row.timezone) : '-'
             }}</span>
           </el-tooltip>
+          <div v-if="row.enabled === 1 && row.next_fire_at" class="until-hint">
+            {{ untilText(row.next_fire_at) }}
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="上次执行" width="200" align="center">
@@ -131,7 +138,12 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty description="暂无定时推送任务" />
+        <el-empty :description="tasks.length === 0 ? '暂无定时推送任务' : '没有符合筛选的任务'">
+          <el-button v-if="tasks.length === 0" type="primary" @click="openCreate">
+            新建第一个任务
+          </el-button>
+          <el-button v-else @click="clearFilters">清除筛选</el-button>
+        </el-empty>
       </template>
     </el-table>
 
@@ -443,14 +455,20 @@
         />
         <div class="preview-bubble">
           <div class="preview-sender">
-            <el-tag size="small" :type="levelTagType(form.level || 'info')" effect="plain">
-              {{ levelLabel(form.level || 'info') }}
+            <el-tag size="small" :type="levelTagType(effectiveLevel)" effect="plain">
+              {{ levelLabel(effectiveLevel) }}
             </el-tag>
+            <span v-if="levelCapped" class="preview-level-note">受频道上限截断</span>
             <span>{{ form.senderName || '（未填发送者）' }}</span>
             <span class="preview-sender-id pb-mono">sender_id：{{ form.senderId || 'scheduled' }}</span>
           </div>
           <div v-if="form.title" class="preview-title">{{ form.title }}</div>
           <div class="preview-content">{{ preview.content || '（正文为空）' }}</div>
+          <div v-if="previewImages.length" class="preview-images">
+            <div v-for="(url, index) in previewImages" :key="index" class="preview-image">
+              <img :src="url" alt="" loading="lazy" referrerpolicy="no-referrer" />
+            </div>
+          </div>
         </div>
         <div class="field-hint preview-hint">
           ${now} 按预览这一刻渲染，${scheduled_at} 按所有规则里最近的那一次渲染；到点真正发出时这两个值会变。
@@ -491,6 +509,8 @@ const tasks = ref<ScheduledTask[]>([])
 const channels = ref<Channel[]>([])
 const keyword = ref('')
 const categoryFilter = ref('')
+/** 默认保持服务端的"新任务在前"；切到 next 时把停用任务沉底。 */
+const sortBy = ref<'created' | 'next'>('created')
 const page = ref(1)
 const toggling = ref('')
 const running = ref('')
@@ -954,14 +974,59 @@ const filtered = computed(() => {
     )
   }
   const k = keyword.value.trim().toLowerCase()
-  if (!k) return out
-  return out.filter(
-    t =>
-      (t.name || '').toLowerCase().includes(k) ||
-      t.channel_no.toLowerCase().includes(k) ||
-      (t.channel_name || '').toLowerCase().includes(k)
-  )
+  if (k) {
+    out = out.filter(
+      t =>
+        (t.name || '').toLowerCase().includes(k) ||
+        t.channel_no.toLowerCase().includes(k) ||
+        (t.channel_name || '').toLowerCase().includes(k)
+    )
+  }
+  if (sortBy.value === 'next') {
+    out = [...out].sort((a, b) => {
+      // 停用的任务没有"下次"，排在启用任务之后，彼此仍按创建顺序
+      const av = a.enabled === 1 ? a.next_fire_at : Number.MAX_SAFE_INTEGER
+      const bv = b.enabled === 1 ? b.next_fire_at : Number.MAX_SAFE_INTEGER
+      return av - bv
+    })
+  }
+  return out
 })
+
+function clearFilters() {
+  keyword.value = ''
+  categoryFilter.value = ''
+}
+
+/** 列表里的粗略倒计时：只做粗粒度提示，精确时刻仍以那一行的任务时区时间为准。 */
+function untilText(ts: number): string {
+  const diff = ts - Date.now()
+  if (diff <= 0) return '即将触发'
+  const minutes = Math.round(diff / 60_000)
+  if (minutes < 60) return `约 ${minutes} 分钟后`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `约 ${hours} 小时后`
+  return `约 ${Math.round(hours / 24)} 天后`
+}
+
+const LEVEL_RANK: Record<string, number> = { info: 0, warning: 1, error: 2 }
+
+/** 预览里露最终生效级别：频道上限会截断，标签只写请求值会与真正发出的消息对不上。 */
+const effectiveLevel = computed(() => {
+  const requested = (form.value.level || 'info').toLowerCase()
+  const cap = (
+    channels.value.find(c => c.channel_no === form.value.channelNo)?.max_level || ''
+  ).toLowerCase()
+  if (!(cap in LEVEL_RANK)) return requested
+  return LEVEL_RANK[requested] > LEVEL_RANK[cap] ? cap : requested
+})
+
+const levelCapped = computed(() => effectiveLevel.value !== (form.value.level || 'info').toLowerCase())
+
+/** 预览气泡里补上图片：正文之外最容易被忽略的就是"到底带了几张图"。 */
+const previewImages = computed(() =>
+  form.value.images.map(url => url.trim()).filter(url => isValidHttpUrl(url)).slice(0, maxImages.value)
+)
 
 // 前端分页只切展示用的那一页；改筛选或删任务让结果变短时把页码夹回有效范围
 const paged = computed(() => {
@@ -969,7 +1034,7 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + PAGE_SIZE)
 })
 
-watch([keyword, categoryFilter], () => {
+watch([keyword, categoryFilter, sortBy], () => {
   page.value = 1
 })
 
@@ -1384,6 +1449,13 @@ onMounted(() => {
   color: var(--el-color-success);
 }
 
+.until-hint {
+  margin-top: 2px;
+  font-size: var(--pb-font-label);
+  line-height: var(--pb-line-label);
+  color: var(--el-text-color-secondary);
+}
+
 .presets {
   display: flex;
   flex-wrap: wrap;
@@ -1589,6 +1661,32 @@ onMounted(() => {
 
 .preview-sender-id {
   color: var(--el-text-color-secondary);
+}
+
+.preview-level-note {
+  color: var(--el-color-warning);
+}
+
+.preview-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.preview-image {
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+
+.preview-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .preview-title {

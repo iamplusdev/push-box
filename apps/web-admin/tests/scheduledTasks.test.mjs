@@ -29,7 +29,8 @@ test('级别在界面上只露中文档位，wire 值留在提交层', () => {
   assert.match(text, /<el-radio-button value="warning">警告<\/el-radio-button>/)
   assert.match(text, /<el-radio-button value="error">错误<\/el-radio-button>/)
   assert.match(text, /levelLabel\(row\.level \|\| 'info'\)/)
-  assert.match(text, /levelLabel\(form\.level \|\| 'info'\)/)
+  // 预览里露的是截断后的最终级别，不再直接回显表单值
+  assert.match(text, /levelLabel\(effectiveLevel\)/)
   const util = format()
   assert.match(util, /info: '普通'/)
   assert.match(util, /warning: '警告'/)
@@ -94,6 +95,17 @@ test('连续失败自动暂停：列表直接露原因', () => {
   const types = read('src', 'api', 'types.ts')
   assert.match(types, /fail_streak\?: number/)
   assert.match(types, /auto_paused\?: boolean/)
+})
+
+test('预览带图片与截断后级别；空态有 CTA；可按下次触发排序', () => {
+  const text = page()
+  assert.match(text, /previewImages\.length/)
+  assert.match(text, /channel_no === form\.value\.channelNo/)
+  assert.match(text, /levelCapped/)
+  assert.match(text, /新建第一个任务/)
+  assert.match(text, /:description="tasks\.length === 0 \? '暂无定时推送任务' : '没有符合筛选的任务'"/)
+  assert.match(text, /value="next"/)
+  assert.match(text, /untilText\(row\.next_fire_at\)/)
 })
 
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
