@@ -12,8 +12,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * §4.5 发送者头像缓存：内存 Bitmap → filesDir/avatars/ → 签名 GET。
@@ -82,23 +85,36 @@ object AvatarCache {
     }
 
     /**
+     * 同一个 token 的解析串行化。会话列表一次组合能起十几个同发送者的 Avatar 协程，
+     * 不加这把锁就是十几个并发 GET 一起出发，只有第一个能写缓存、其余全是重复请求。
+     * 等锁的人在第一个回来后走到 [cached] 就直接命中，网络只打一次。
+     * 键是 token 而不是 senderId：两者一一对应，但调用方手里本来就算好了 token。
+     */
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    /**
      * 完整解析：缓存 → 网络。这一次前台还没复核过的旧图要先回源问一次——
      * token 只由 sender_id 算出、服务端按 (频道, 发送者) 覆盖写，所以"这人换了头像"
      * 在本机看来和"没换"完全一样，只能靠 [onForeground] 与 [FRESH_TTL_MILLIS] 重新问一遍。
      * 404 会落一个负标记，[ABSENT_TTL_MILLIS] 内不再重试。
      */
-    suspend fun resolve(senderId: String): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun resolve(senderId: String): Bitmap? {
         val token = tokenOf(senderId)
+        val lock = locks.getOrPut(token) { Mutex() }
+        return withContext(Dispatchers.IO) { lock.withLock { resolveLocked(senderId, token) } }
+    }
+
+    private suspend fun resolveLocked(senderId: String, token: String): Bitmap? {
         val context = App.current.applicationContext
         // 整段都在 IO 线程：会话列表一次组合能起十几个头像协程，
-        // 磁盘解码留在主线程就是滚动卡顿
+        // 磁盘解码留在主线程就是滚动卡顿；同 token 的并发由 [locks] 挡在外面
         val hit = cached(token)
-        if (hit != null && isFresh(avatarFile(context, token))) return@withContext hit
+        if (hit != null && isFresh(avatarFile(context, token))) return hit
         // 24h 内确认过"这人没头像"就不再问；手上要是有张旧图，照旧给旧图，不能把它变成占位
-        if (markedAbsent(token)) return@withContext hit
+        if (markedAbsent(token)) return hit
         val app = App.current
-        val identity = app.identity.load() ?: return@withContext hit
-        when (val result = PushBoxApi(identity.baseUrl, app.http).fetchAvatar(identity, token)) {
+        val identity = app.identity.load() ?: return hit
+        return when (val result = PushBoxApi(identity.baseUrl, app.http).fetchAvatar(identity, token)) {
             is AvatarResult.Found -> {
                 runCatching {
                     avatarFile(context, token).writeBytes(result.bytes)
