@@ -62,8 +62,8 @@ test('关闭编辑弹窗先做脏检查：X/ESC/取消都走 before-close', () =
   assert.match(text, /const dirty = computed\(/)
   assert.match(text, /放弃修改/)
   assert.match(text, /@click="requestCloseDialog"/)
-  // 两处打开表单都要在填完初始值后打点，否则一打开就是"有未保存修改"
-  assert.equal((text.match(/markClean\(\)/g) || []).length, 3)
+  // 三个入口（新建 / 编辑 / 另存副本）都要在填完初始值后打点，否则一打开就是"有未保存修改"
+  assert.equal((text.match(/markClean\(\)/g) || []).length, 4)
 })
 
 test('图片外链行内缩略图：懒加载、失败收起、不替用户探测', () => {
@@ -74,6 +74,16 @@ test('图片外链行内缩略图：懒加载、失败收起、不替用户探�
   assert.match(text, /brokenThumbs\.value\.has\(value\)/)
   // 不做 HEAD/预检：跨域 HEAD 会被 CORS 挡下，判断反而不准
   assert.doesNotMatch(text, /method:\s*'HEAD'|fetch\([^)]*HEAD/)
+})
+
+test('立即执行与另存副本：接口单列，副本默认停用', () => {
+  const text = page()
+  assert.match(text, /runScheduledTask\(row\.task_id\)/)
+  assert.match(text, /command="run"/)
+  assert.match(text, /command="duplicate"/)
+  assert.match(text, /form\.value\.enabled = 0/)
+  const api = read('src', 'api', 'scheduledTasks.ts')
+  assert.match(api, /\/admin\/scheduled-tasks\/\$\{taskId\}\/run-once/)
 })
 
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {

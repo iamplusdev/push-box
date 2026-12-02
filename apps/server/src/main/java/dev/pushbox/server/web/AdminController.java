@@ -294,6 +294,17 @@ public class AdminController {
     return resp;
   }
 
+  /** 立即执行一次：按触发链路发一条，不扰动 next_fire_at 与 last_*。 */
+  @PostMapping("/scheduled-tasks/{taskId}/run-once")
+  public Map<String, Object> runScheduledTaskOnce(@PathVariable String taskId,
+      HttpServletRequest http) {
+    guard.require(http, null);
+    Map<String, Object> resp = new LinkedHashMap<>();
+    resp.put("ok", true);
+    resp.putAll(scheduledTasks.runOnce(taskId));
+    return resp;
+  }
+
   @DeleteMapping("/scheduled-tasks/{taskId}")
   public Map<String, Object> deleteScheduledTask(@PathVariable String taskId,
       HttpServletRequest http) {

@@ -179,6 +179,28 @@ public class ScheduledTaskService {
     return out;
   }
 
+  /**
+   * 管理台「立即执行一次」：按触发时同一套渲染与入库链路发一条，但不碰调度状态——
+   * {@code next_fire_at}、{@code last_*} 都保持原样，这是一次试用而不是一次计划触发。
+   * msg_key 走独立前缀，既不会被同一分钟的幂等键吃掉，也不会挡住这一分钟的正常触发。
+   */
+  public Map<String, Object> runOnce(String taskId) {
+    Row task = requireTask(taskId);
+    Row channel = store.findChannel(task.getString("channel_no"));
+    if (channel == null || channel.getLong("archived_at") != null) {
+      throw ApiException.invalidParam("频道已归档或不存在，无法立即执行");
+    }
+    long now = System.currentTimeMillis();
+    ZoneId zone = zoneOrFallback(task.getString("timezone"));
+    String key = MSG_KEY_PREFIX + "run:" + taskId + ":" + now;
+    IngestResponse response = ingest.ingestInternal(channel,
+        requestFor(task, channel, zone, now, now, key));
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("msg_id", response.id());
+    out.put("level", response.level());
+    return out;
+  }
+
   // ---------- 调度 ----------
 
   @Scheduled(initialDelayString = "${pb.scheduled.sweep-initial-delay:20s}",
@@ -226,21 +248,29 @@ public class ScheduledTaskService {
           task.getString("channel_no"));
       return;
     }
-    // 时区取任务自己的：正文里写 ${timezone:xx} 也改不了它，只会在输出里原样显示任务时区
-    String content = Templates.render(task.getString("content"), zone, Instant.ofEpochMilli(now),
-        templateVars(task.getString("name"), task.getString("sender_name"), channel, zone, slot));
-    IngestRequest request = new IngestRequest(channel.getString("channel_no"), null, null,
-        content, senderIdOf(task), stringValue(task, "sender_name"),
-        stringValue(task, "sender_avatar"),
-        task.getString("title"), task.getString("level"), null, readImages(task),
-        msgKey(taskId, slot), null, null, null);
     try {
-      IngestResponse response = ingest.ingestInternal(channel, request);
+      IngestResponse response = ingest.ingestInternal(channel,
+          requestFor(task, channel, zone, slot, now, msgKey(taskId, slot)));
       store.recordScheduledTaskRun(taskId, "ok", null, response.id(), 1, now);
     } catch (RuntimeException e) {
       store.recordScheduledTaskRun(taskId, "failed", truncate(reason(e), 255), null, 1, now);
       log.warn("定时任务投递失败 task_id={} slot={} 原因={}", taskId, slot, reason(e));
     }
+  }
+
+  /**
+   * 计划触发与「立即执行」共用同一份载荷：时区取任务自己的，正文在这一刻才渲染，
+   * {@code scheduled_at} 用传入的 slot（手动执行时就是当下）。
+   */
+  private IngestRequest requestFor(Row task, Row channel, ZoneId zone, long slot, long now,
+      String msgKey) {
+    String content = Templates.render(task.getString("content"), zone, Instant.ofEpochMilli(now),
+        templateVars(task.getString("name"), task.getString("sender_name"), channel, zone, slot));
+    return new IngestRequest(channel.getString("channel_no"), null, null,
+        content, senderIdOf(task), stringValue(task, "sender_name"),
+        stringValue(task, "sender_avatar"),
+        task.getString("title"), task.getString("level"), null, readImages(task),
+        msgKey, null, null, null);
   }
 
   /** 同一任务在同一分钟时隙里 msg_key 恒定：崩溃后重复触发会被 uk_msg_idem 幂等吃掉。 */

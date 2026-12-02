@@ -741,6 +741,43 @@ class ScheduledTaskLogicTest {
     assertThat(service.detail(TASK_ID).get("category")).isEqualTo("");
   }
 
+  @Test
+  @DisplayName("⑱ 立即执行：走同一摄入链路，消息键独立，调度字段一律不动")
+  void runOnceDeliversWithoutTouchingSchedule() {
+    Row task = dueTask(1000L);
+    task.set("sender_id", "OnceHuman");
+    when(store.findScheduledTask(TASK_ID)).thenReturn(task);
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenReturn(new IngestResponse(true, "MSG-RUN", 9L,
+        "摘要", "none", 0, "warning"));
+
+    Map<String, Object> res = service.runOnce(TASK_ID);
+
+    ArgumentCaptor<IngestRequest> captor = ArgumentCaptor.forClass(IngestRequest.class);
+    verify(ingest).ingestInternal(any(), captor.capture());
+    assertThat(captor.getValue().msgKey()).startsWith("sched:run:" + TASK_ID + ":");
+    assertThat(captor.getValue().senderId()).isEqualTo("OnceHuman");
+    assertThat(res.get("msg_id")).isEqualTo("MSG-RUN");
+    // 这是"试用"，不是一次计划触发：时隙、last_*、启停都不该被改写
+    verify(store, never()).claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong());
+    verify(store, never()).recordScheduledTaskRun(anyString(), anyString(), any(), any(), anyInt(),
+        anyLong());
+    verify(store, never()).setScheduledTaskEnabled(anyString(), anyInt(), anyLong(), anyLong());
+  }
+
+  @Test
+  @DisplayName("⑱b 立即执行遇到已归档频道：400 且不投递")
+  void runOnceRejectsUnavailableChannel() {
+    when(store.findScheduledTask(TASK_ID)).thenReturn(dueTask(1000L));
+    Row archived = channel();
+    archived.set("archived_at", 1L);
+    when(store.findChannel(CHANNEL_NO)).thenReturn(archived);
+
+    assertThatThrownBy(() -> service.runOnce(TASK_ID))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(400));
+    verify(ingest, never()).ingestInternal(any(), any());
+  }
+
   // ---------- helpers ----------
 
   private static String containsReason() {

@@ -109,9 +109,20 @@
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="130" fixed="right">
+      <el-table-column label="操作" width="190" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" link @click="openEdit(row)">编辑</el-button>
+          <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(row, cmd)">
+            <el-button link type="primary" class="row-more">更多</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="run" :disabled="running === row.task_id">
+                  立即执行一次
+                </el-dropdown-item>
+                <el-dropdown-item command="duplicate">另存副本</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
           <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -459,6 +470,7 @@ import {
   createScheduledTask,
   updateScheduledTask,
   setScheduledTaskEnabled,
+  runScheduledTask,
   deleteScheduledTask,
   previewScheduledTask
 } from '@/api/scheduledTasks'
@@ -477,6 +489,7 @@ const keyword = ref('')
 const categoryFilter = ref('')
 const page = ref(1)
 const toggling = ref('')
+const running = ref('')
 const dialogVisible = ref(false)
 const editingId = ref('')
 /** 表单四个分组：字段多到一屏放不下，攒在一个滚动表单里找「时区」要来回滚。 */
@@ -996,34 +1009,89 @@ function openCreate() {
   fetchChannels()
 }
 
+/** 详情载荷 → 表单；编辑与另存副本共用，少一处映射就少一处漏字段。 */
+function applyTaskToForm(task: any) {
+  form.value = {
+    channelNo: task.channel_no,
+    name: task.name,
+    category: task.category || '',
+    title: task.title,
+    content: task.content || '',
+    level: task.level || 'info',
+    senderName: task.sender_name,
+    senderId: task.sender_id || '',
+    senderAvatar: task.sender_avatar || '',
+    images: task.images || [],
+    cronExpr: task.cron_expr,
+    enabled: task.enabled,
+    timezone: task.timezone || 'Asia/Shanghai'
+  }
+  const lines = String(task.cron_expr || '').split(/\r?\n/).map((line: string) => line.trim()).filter(Boolean)
+  cronRows.value = lines.length > 0 ? lines : [DEFAULT_CRON]
+  resetDraft()
+  markClean()
+}
+
 async function openEdit(row: ScheduledTask) {
   try {
     const res: any = await getScheduledTask(row.task_id)
-    const task = res.task
     editingId.value = row.task_id
-    form.value = {
-      channelNo: task.channel_no,
-      name: task.name,
-      category: task.category || '',
-      title: task.title,
-      content: task.content || '',
-      level: task.level || 'info',
-      senderName: task.sender_name,
-      senderId: task.sender_id || '',
-      senderAvatar: task.sender_avatar || '',
-      images: task.images || [],
-      cronExpr: task.cron_expr,
-      enabled: task.enabled,
-      timezone: task.timezone || 'Asia/Shanghai'
-    }
-    const lines = String(task.cron_expr || '').split(/\r?\n/).map((line: string) => line.trim()).filter(Boolean)
-    cronRows.value = lines.length > 0 ? lines : [DEFAULT_CRON]
-    resetDraft()
+    applyTaskToForm(res.task)
+    dialogVisible.value = true
+    fetchChannels()
+  } catch (e) {
+    // 拦截器已提示错误
+  }
+}
+
+/** 另存副本：内容整套照搬，名字加后缀、默认停用——避免一保存就多一份会触发的任务。 */
+async function duplicateTask(row: ScheduledTask) {
+  try {
+    const res: any = await getScheduledTask(row.task_id)
+    editingId.value = ''
+    applyTaskToForm(res.task)
+    const suffix = '（副本）'
+    const base = (form.value.name || '').trim() || '定时任务'
+    form.value.name = base.slice(0, 64 - suffix.length) + suffix
+    form.value.enabled = 0
     markClean()
     dialogVisible.value = true
     fetchChannels()
   } catch (e) {
     // 拦截器已提示错误
+  }
+}
+
+function handleRowCommand(row: ScheduledTask, command: string) {
+  if (command === 'run') {
+    handleRunOnce(row)
+  } else if (command === 'duplicate') {
+    duplicateTask(row)
+  }
+}
+
+/**
+ * 立即执行一次：只发这一条，不动计划。确认框里把"不影响下次触发"说在前面，
+ * 否则运维点完会以为计划表被手动触发带偏了。
+ */
+async function handleRunOnce(row: ScheduledTask) {
+  try {
+    await ElMessageBox.confirm(
+      `立即向频道「${row.channel_no}」发送一条「${row.name || row.task_id}」？这次发送不会改变既定的下次触发时间。`,
+      '立即执行一次',
+      { type: 'info', confirmButtonText: '发送' }
+    )
+  } catch (e) {
+    return
+  }
+  running.value = row.task_id
+  try {
+    const res: any = await runScheduledTask(row.task_id)
+    ElMessage.success(res?.msg_id ? `已发送，消息 ${res.msg_id}` : '已发送')
+  } catch (e) {
+    // 拦截器已提示错误
+  } finally {
+    running.value = ''
   }
 }
 

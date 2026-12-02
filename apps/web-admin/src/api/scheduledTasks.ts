@@ -38,6 +38,14 @@ export function setScheduledTaskEnabled(taskId: string, enabled: boolean) {
   })
 }
 
+/** 立即执行一次：走触发同一条入库链路，但不改 next_fire_at 与 last_*。 */
+export function runScheduledTask(taskId: string) {
+  return request({
+    url: `/admin/scheduled-tasks/${taskId}/run-once`,
+    method: 'POST'
+  })
+}
+
 export function deleteScheduledTask(taskId: string) {
   return request({
     url: `/admin/scheduled-tasks/${taskId}`,
