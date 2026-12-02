@@ -99,8 +99,8 @@ public sealed class AvatarBox : Grid
         set => SetValue(SideProperty, value);
     }
 
-    /// <summary>这一次请求是为哪个 token 发的：续延回来时换人了就把那份字节丢掉。</summary>
-    private string? _waiting;
+    /// <summary>开画序号：续延回来时这一格已经重画过（换人、换主题、换头像）就把那份字节丢掉。</summary>
+    private int _renderSerial;
 
     /// <summary>这一格上一次开画时那个 token 的代数。与当前代数对不上就是"画着换掉之前那张脸"。</summary>
     private int _paintedRevision;
@@ -202,8 +202,8 @@ public sealed class AvatarBox : Grid
     private void Render()
     {
         Children.Clear();
-        // 重画就是"这一格换了人"：还在飞的那一次回来时 _waiting 已经不是它了，直接扔
-        _waiting = null;
+        // 重画就是"这一格换了人"：还在飞的那几次回来时序号已经不是它了，直接扔
+        var serial = ++_renderSerial;
         var token = (Token ?? string.Empty).Trim();
         // 开画这一刻的代数要记下：下一次进可视树时靠它判"这一格要不要重来"
         _paintedRevision = RevisionOf(token);
@@ -234,22 +234,40 @@ public sealed class AvatarBox : Grid
         };
         Children.Add(shell);
 
-        if (FromPath(LocalPath) is { } local)
+        // 本机"设头像"那个文件也要解码，和远端那份一样别压在建会话行的这一拍里
+        if (!string.IsNullOrWhiteSpace(LocalPath))
+        {
+            FetchLocalAsync(shell, LocalPath!, token, serial);
+            return;
+        }
+
+        if (token.Length == 0 || Loader == null) return;
+        FetchAsync(shell, token, serial);
+    }
+
+    /// <summary>
+    /// 本机头像文件：读文件与解码都挪到线程池，回来后这一格若已经重画就丢掉；
+    /// 文件坏了/被删了就落回 token 那条路，优先级与以前一样。
+    /// </summary>
+    private async void FetchLocalAsync(Border shell, string path, string token, int serial)
+    {
+        var local = await Task.Run(() => FromPath(path)).ConfigureAwait(true);
+        if (serial != _renderSerial) return;
+        if (local is { })
         {
             Cover(shell, local);
             return;
         }
 
         if (token.Length == 0 || Loader == null) return;
-        _waiting = token;
-        FetchAsync(shell, token);
+        FetchAsync(shell, token, serial);
     }
 
     /// <summary>
     /// <c>async void</c> 的理由与 <see cref="MediaStrip"/> 那条一样：这是"元素把自己画出来"，没人能 await 它，
     /// 所以异常必须在这儿咽干净——取不到就留着首字占位，头像不该让会话行塌一格。
     /// </summary>
-    private async void FetchAsync(Border shell, string token)
+    private async void FetchAsync(Border shell, string token, int serial)
     {
         MediaAsset asset;
         try
@@ -261,7 +279,7 @@ public sealed class AvatarBox : Grid
             return;
         }
 
-        if (!string.Equals(_waiting, token, StringComparison.Ordinal)) return;
+        if (serial != _renderSerial) return;
         if (ImageSourceOf.FromBytes(asset.Bytes) is not { } source) return;
         Cover(shell, source);
     }

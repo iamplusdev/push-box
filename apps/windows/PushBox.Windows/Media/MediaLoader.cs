@@ -109,6 +109,10 @@ public sealed class MediaLoader
     /// 只合"同时"的那几次，不缓存失败结果：点重试仍然会真的再发一次。
     /// </summary>
     private readonly Dictionary<string, Task<MediaAsset>> _avatarFlight = new(StringComparer.Ordinal);
+
+    /// <summary>正在读盘的头像：一屏十二格冷启动会同时敲 <see cref="AvatarAsync"/>，
+    /// 都还没命中内存时别让它们各读一遍同一个文件。读完就摘，不缓存结果。</summary>
+    private readonly Dictionary<string, Task<AvatarRecord?>> _avatarDiskFlight = new(StringComparer.Ordinal);
     private readonly object _flightGate = new();
 
     /// <summary>某个 token 的头像被作废了：画着它的控件要重新取一次字节。可能在帧线程上触发。</summary>
@@ -152,40 +156,51 @@ public sealed class MediaLoader
     /// 头像只有时间这一个"换没换"的信号，所以过期只能自己判；而判到过期就作废缓存的话，
     /// 那一格在网络回话之前是空的——用户会看到满屏头像闪一下变成首字母。
     /// </summary>
-    public Task<MediaAsset> AvatarAsync(DeviceIdentity identity, string? senderAvatar,
+    public async Task<MediaAsset> AvatarAsync(DeviceIdentity identity, string? senderAvatar,
         CancellationToken ct = default)
     {
         var token = DeviceClient.AvatarTokenOf(senderAvatar);
-        if (token == null) return Task.FromResult(new MediaAsset(MediaState.NoSource));
+        if (token == null) return new MediaAsset(MediaState.NoSource);
 
         var key = AvatarKey(token);
         if (_cache.Get(key) is not { Length: > 0 })
         {
-            if (_avatars.Get(token) is { } disk)
+            // 冷启动/换会话的第一格要去磁盘上捞那张脸：读文件这一步别占着调用方
+            // （通常是 UI 线程），同一 token 的一屏并发只读一遍，与回源那份名册同理
+            var disk = await DiskFaceAsync(token).ConfigureAwait(true);
+            // 等磁盘这一趟期间别处可能已经把新字节落进内存：有就别拿盘上那份旧的盖回去
+            if (_cache.Get(key) is not { Length: > 0 })
             {
-                // 冷启动/换会话的第一格：磁盘上那张脸先接回内存，TTL 从"上次真正拿到"算起，
-                // 而不是从"这次读到"算起——否则每重启一次就等于把过期期限往后推一格
-                _cache.Put(key, disk.Bytes, false);
-                SeedLanded(token, disk.Landed);
-            }
-            else if (IsKnownMissing(token))
-            {
-                return Task.FromResult(new MediaAsset(MediaState.Missing));
+                if (disk is { } face)
+                {
+                    // TTL 从"上次真正拿到"算起，而不是从"这次读到"算起——
+                    // 否则每重启一次就等于把过期期限往后推一格
+                    _cache.Put(key, face.Bytes, false);
+                    SeedLanded(token, face.Landed);
+                }
+                else if (IsKnownMissing(token))
+                {
+                    return new MediaAsset(MediaState.Missing);
+                }
             }
         }
 
-        if (ServeStaleAndRevalidate(identity, token, key) is { } stale) return Task.FromResult(stale);
-        TaskCompletionSource<MediaAsset> gate;
+        if (ServeStaleAndRevalidate(identity, token, key) is { } stale) return stale;
+        Task<MediaAsset>? shared = null;
+        TaskCompletionSource<MediaAsset>? gate = null;
         lock (_flightGate)
         {
-            if (_avatarFlight.TryGetValue(key, out var flying)) return flying;
-            // 先挂上名册再开飞：取字节那一步可能在别的线程上立刻完成，晚一步就没人摘得掉这一格
-            gate = new TaskCompletionSource<MediaAsset>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _avatarFlight[key] = gate.Task;
+            if (!_avatarFlight.TryGetValue(key, out shared))
+            {
+                // 先挂上名册再开飞：取字节那一步可能在别的线程上立刻完成，晚一步就没人摘得掉这一格
+                gate = new TaskCompletionSource<MediaAsset>(TaskCreationOptions.RunContinuationsAsynchronously);
+                _avatarFlight[key] = gate.Task;
+            }
         }
+        if (shared is not null) return await shared.ConfigureAwait(true);
 
-        _ = Land(gate, key, identity, token, ct);
-        return gate.Task;
+        _ = Land(gate!, key, identity, token, ct);
+        return await gate!.Task.ConfigureAwait(true);
     }
 
     /// <summary>这一枪落地：把结果交给所有等同一张脸的格子，再把这一格从名册上摘掉。
@@ -286,6 +301,22 @@ public sealed class MediaLoader
     }
 
     /// <summary>磁盘上那份头像的时刻接进本进程的 TTL 表：过期判断接着上次真正拿到的时间算。</summary>
+    /// <summary>线程池上的头像读盘；同一个 token 同时只有一个读文件的任务在跑。</summary>
+    private Task<AvatarRecord?> DiskFaceAsync(string token)
+    {
+        lock (_flightGate)
+        {
+            if (_avatarDiskFlight.TryGetValue(token, out var flying)) return flying;
+            var read = Task.Run(() => _avatars.Get(token));
+            _avatarDiskFlight[token] = read;
+            _ = read.ContinueWith(_ =>
+            {
+                lock (_flightGate) _avatarDiskFlight.Remove(token);
+            }, TaskScheduler.Default);
+            return read;
+        }
+    }
+
     private void SeedLanded(string token, DateTimeOffset landed)
     {
         lock (_signalGate) _avatarLanded[token] = landed.UtcTicks;

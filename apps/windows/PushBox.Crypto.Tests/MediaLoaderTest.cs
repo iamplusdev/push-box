@@ -252,6 +252,28 @@ public sealed class MediaLoaderTest : IDisposable
     }
 
     [Fact]
+    public async Task ADozenColdSlotsShareOneDiskReadAndNeverWakeTheNetwork()
+    {
+        // 冷启动第一屏：十二格同时问同一个人，内存都没有。磁盘只该被读一次（读盘挪到线程池后
+        // 若不合流就是十二次），盘上有脸就更不该去敲网络
+        var warm = Loader(Images(), _dir);
+        var avatar = "/api/v1/avatars/" + AvatarToken;
+        await warm.AvatarAsync(Device(), avatar);
+
+        var dead = new Scripted(_ => throw new HttpRequestException("no route to host"));
+        var offline = new MediaLoader(new DeviceClient(new HttpClient(dead)), new MediaCache(_dir));
+        var cells = Enumerable.Range(0, 12).Select(_ => offline.AvatarAsync(Device(), avatar)).ToArray();
+        var shown = await Task.WhenAll(cells);
+
+        Assert.Equal(0, dead.Count);
+        Assert.All(shown, asset =>
+        {
+            Assert.Equal(MediaState.Ready, asset.State);
+            Assert.Equal(Png(32), asset.Bytes);
+        });
+    }
+
+    [Fact]
     public async Task AFrameCarryingTheAvatarDropsTheCachedBytesSoTheNextLookRefetches()
     {
         // 服务端换头像不换 token，本机能拿到的信号只有"又来了这个人一条带 sender_avatar 的帧"。
