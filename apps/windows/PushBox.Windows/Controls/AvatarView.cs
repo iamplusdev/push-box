@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using PushBox.Windows.Media;
 using PushBox.Windows.Themes;
 using PushBox.Windows.Views;
@@ -251,16 +249,20 @@ public sealed class AvatarBox : Grid
     /// </summary>
     private async void FetchLocalAsync(Border shell, string path, string token, int serial)
     {
-        var local = await Task.Run(() => FromPath(path)).ConfigureAwait(true);
-        if (serial != _renderSerial) return;
-        if (local is { })
+        var decodeWidth = ImageSourceOf.DecodeWidthOf(this, Side);
+        var local = await Task.Run(() => ImageSourceOf.FromFile(path, decodeWidth)).ConfigureAwait(false);
+        OnUi(() =>
         {
-            Cover(shell, local);
-            return;
-        }
+            if (serial != _renderSerial) return;
+            if (local is { })
+            {
+                Cover(shell, local);
+                return;
+            }
 
-        if (token.Length == 0 || Loader == null) return;
-        FetchAsync(shell, token, serial);
+            if (token.Length == 0 || Loader == null) return;
+            FetchAsync(shell, token, serial);
+        });
     }
 
     /// <summary>
@@ -269,19 +271,33 @@ public sealed class AvatarBox : Grid
     /// </summary>
     private async void FetchAsync(Border shell, string token, int serial)
     {
+        // 解码宽度要在 UI 线程上问（控件的 DPI 是线程亲和的），取字节和解码本身都在外面
+        var decodeWidth = ImageSourceOf.DecodeWidthOf(this, Side);
         MediaAsset asset;
         try
         {
-            asset = await Loader!(token).ConfigureAwait(true);
+            asset = await Loader!(token).ConfigureAwait(false);
         }
         catch (Exception)
         {
             return;
         }
 
-        if (serial != _renderSerial) return;
-        if (ImageSourceOf.FromBytes(asset.Bytes) is not { } source) return;
-        Cover(shell, source);
+        var source = await ImageSourceOf.FromBytesAsync(asset.Bytes, decodeWidth).ConfigureAwait(false);
+        // 解码这一趟也占时间：回来时这一格可能已经重画过了
+        if (source is null) return;
+        OnUi(() =>
+        {
+            if (serial != _renderSerial) return;
+            Cover(shell, source);
+        });
+    }
+
+    /// <summary>续延可能落在任何线程上：建 <see cref="Image"/> 必须回到这一格的 Dispatcher。</summary>
+    private void OnUi(Action action)
+    {
+        if (Dispatcher.CheckAccess()) action();
+        else _ = Dispatcher.BeginInvoke(action);
     }
 
     private void Cover(Border shell, ImageSource source) => shell.Child = new Image
@@ -295,26 +311,4 @@ public sealed class AvatarBox : Grid
     /// 不该由一个凭空编出来的灰底冒充。
     /// </summary>
     private static Brush? BrushOf(string key) => Application.Current?.TryFindResource(key) as Brush;
-
-    /// <summary>本机头像文件的解码：坏文件回 null，落回首字占位而不是把列表带崩。</summary>
-    private static BitmapImage? FromPath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        try
-        {
-            var full = Path.GetFullPath(path!);
-            if (!File.Exists(full)) return null;
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.UriSource = new Uri(full);
-            image.EndInit();
-            image.Freeze();
-            return image;
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 }

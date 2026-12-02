@@ -811,7 +811,8 @@ public class MediaStripTest
     {
         Sta.Run(() =>
         {
-            var png = PngBytes();
+            // 400×300 的原图：解满尺寸是 400 宽，而这两格最宽只有 220 / 88
+            var png = PngBytes(400, 300);
             var single = MediaStrip.Build(1,
                 _ => Task.FromResult(new MediaAsset(MediaState.Ready, png, "image/png")), Style);
             MediaStrip.Realize(single);
@@ -819,6 +820,8 @@ public class MediaStripTest
             var big = Tree.First<Image>(single);
             Assert.NotNull(big.Source);
             Assert.Equal(220d, big.Width);
+            Assert.True(((BitmapImage)big.Source).PixelWidth <= 220,
+                $"单图按展示宽采样，实际解到了 {((BitmapImage)big.Source).PixelWidth} 像素宽");
             // 单图不裁（微信口径）：一张竖长截图裁成 4:3 会把内容切掉
             Assert.Equal(Stretch.Uniform, big.Stretch);
 
@@ -827,8 +830,24 @@ public class MediaStripTest
             MediaStrip.Realize(grid);
             Sta.PumpUntil(() => Tree.Descendants<Image>(grid).Any());
             Assert.Equal(Stretch.UniformToFill, Tree.First<Image>(grid).Stretch);
+            Assert.True(((BitmapImage)Tree.First<Image>(grid).Source).PixelWidth <= 88);
             Assert.Equal(88d, Cell(grid, 1).Width);
         });
+    }
+
+    [Fact]
+    public void DecodingCanBeCappedToTheSlotsPixelWidth()
+    {
+        var png = PngBytes(400, 300);
+
+        var full = ImageSourceOf.FromBytes(png);
+        Assert.NotNull(full);
+        Assert.Equal(400, full!.PixelWidth);
+
+        var capped = ImageSourceOf.FromBytes(png, 88);
+        Assert.NotNull(capped);
+        Assert.Equal(88, capped!.PixelWidth);
+        Assert.Equal(66, capped.PixelHeight);
     }
 
     [Fact]
@@ -968,12 +987,12 @@ public class MediaStripTest
 
     private static string Text(Border slot) => (slot.Child as TextBlock)?.Text ?? string.Empty;
 
-    /// <summary>现画一张 4×4 的 PNG：与其在测试里嵌一段来路不明的 base64，不如让 WPF 自己编码。</summary>
-    private static byte[] PngBytes()
+    /// <summary>现画一张 PNG：与其在测试里嵌一段来路不明的 base64，不如让 WPF 自己编码。</summary>
+    private static byte[] PngBytes(int width = 4, int height = 4)
     {
         var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen()) dc.DrawRectangle(Brushes.Red, null, new Rect(0, 0, 4, 4));
-        var target = new RenderTargetBitmap(4, 4, 96, 96, PixelFormats.Pbgra32);
+        using (var dc = visual.RenderOpen()) dc.DrawRectangle(Brushes.Red, null, new Rect(0, 0, width, height));
+        var target = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         target.Render(visual);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(target));
@@ -1067,6 +1086,28 @@ public class AvatarTest
     }
 
     [Fact]
+    public void AnAvatarIsDecodedToItsDisplaySideNotTheSourceSize()
+    {
+        Sta.Run(() =>
+        {
+            // 本机头像文件可能是 400×400；44 见方的格子只需要 ~44 像素宽（125%/150% 缩放下再多一档）
+            var file = WritePng(400, 400);
+            try
+            {
+                var box = new AvatarBox { DisplayName = "Grafana", Side = 44, LocalPath = file };
+                Sta.PumpUntil(() => Tree.Descendants<Image>(box).Any());
+                var source = Assert.IsType<BitmapImage>(Tree.First<Image>(box).Source);
+                Assert.InRange(source.PixelWidth, 44, 88);
+                Assert.Equal(source.PixelWidth, source.PixelHeight);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        });
+    }
+
+    [Fact]
     public void AnAvatarAlreadyPaintedRepaintsWhenTheThemeSwitches()
     {
         Sta.Run(() =>
@@ -1156,12 +1197,12 @@ public class AvatarTest
         });
     }
 
-    /// <summary>一张能解开的小 PNG：走本地头像那条路要真的解出像素，落到占位分支就不算数了。</summary>
-    private static string WritePng()
+    /// <summary>一张能解开的 PNG：走本地头像那条路要真的解出像素，落到占位分支就不算数了。</summary>
+    private static string WritePng(int width = 4, int height = 4)
     {
         var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen()) dc.DrawRectangle(Brushes.Green, null, new Rect(0, 0, 4, 4));
-        var bitmap = new RenderTargetBitmap(4, 4, 96, 96, PixelFormats.Pbgra32);
+        using (var dc = visual.RenderOpen()) dc.DrawRectangle(Brushes.Green, null, new Rect(0, 0, width, height));
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));

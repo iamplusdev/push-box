@@ -4,6 +4,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using PushBox.Windows.Data;
 using PushBox.Windows.Media;
 using PushBox.Windows.Views;
@@ -538,30 +540,48 @@ public static class MediaStrip
         bool crop, Func<int, Task<MediaAsset>>? fullLoad, bool keepHeight = false)
     {
         slot.Child = Label("加载中…", style, null);
+        // 按格子的展示宽解码：九宫格一屏十来张 4000 宽的原图，解满尺寸既占内存又要缩一遍才上屏
+        var decodeWidth = double.IsFinite(slot.Width) && slot.Width > 0
+            ? ImageSourceOf.DecodeWidthOf(slot, slot.Width)
+            : (int?)null;
         MediaAsset asset;
         try
         {
-            asset = await load(idx).ConfigureAwait(true);
+            asset = await load(idx).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            slot.Child = Label("图片暂时取不到", style,
-                () => Fill(slot, idx, load, style, crop, fullLoad, keepHeight));
+            OnUi(slot, () => slot.Child = Label("图片暂时取不到", style,
+                () => Fill(slot, idx, load, style, crop, fullLoad, keepHeight)));
             return;
         }
 
-        if (ImageSourceOf.FromBytes(asset.Bytes) is { } source)
+        var source = await ImageSourceOf.FromBytesAsync(asset.Bytes, decodeWidth).ConfigureAwait(false);
+        OnUi(slot, () => Paint(slot, idx, load, style, crop, fullLoad, keepHeight, asset, source));
+    }
+
+    /// <summary>续延可能落在任何线程上，写回槽位必须回到它自己的 Dispatcher。</summary>
+    private static void OnUi(DispatcherObject target, Action action)
+    {
+        if (target.Dispatcher.CheckAccess()) action();
+        else _ = target.Dispatcher.BeginInvoke(action);
+    }
+
+    private static void Paint(Border slot, int idx, Func<int, Task<MediaAsset>> load, MarkdownStyle style,
+        bool crop, Func<int, Task<MediaAsset>>? fullLoad, bool keepHeight, MediaAsset asset, BitmapImage? source)
+    {
+        if (source is { } painted)
         {
             // 单图大格按真实比例长高（Android 那边是 aspectRatio(bmp 宽高比)），九宫格维持方格裁满。
             // 库里已经带过宽高的那一格不再改：算出来是同一个数，但写它一下会把整行重新量排一遍。
-            if (!crop && !keepHeight && source.PixelHeight > 0 && source.PixelWidth > 0)
+            if (!crop && !keepHeight && painted.PixelHeight > 0 && painted.PixelWidth > 0)
             {
-                slot.Height = RatioHeight(source.PixelWidth, source.PixelHeight);
+                slot.Height = RatioHeight(painted.PixelWidth, painted.PixelHeight);
             }
 
             slot.Child = new Image
             {
-                Source = source,
+                Source = painted,
                 Stretch = crop ? Stretch.UniformToFill : Stretch.Uniform,
                 Width = slot.Width,
                 Height = slot.Height
@@ -654,33 +674,39 @@ public static class MediaViewer
         };
 
         viewer.Show();
-        _ = FillAsync(host, hint, load);
+        // 看图窗最宽也就 viewer.Width，原图按这个宽度采样就够上屏
+        _ = FillAsync(host, hint, load, ImageSourceOf.DecodeWidthOf(viewer, viewer.Width));
     }
 
-    private static async Task FillAsync(Grid host, TextBlock hint, Func<Task<MediaAsset>> load)
+    private static async Task FillAsync(Grid host, TextBlock hint, Func<Task<MediaAsset>> load,
+        int decodeWidth)
     {
         try
         {
-            var asset = await load().ConfigureAwait(true);
-            if (ImageSourceOf.FromBytes(asset.Bytes) is not { } source)
+            var asset = await load().ConfigureAwait(false);
+            var source = await ImageSourceOf.FromBytesAsync(asset.Bytes, decodeWidth).ConfigureAwait(false);
+            _ = host.Dispatcher.BeginInvoke(() =>
             {
-                hint.Text = asset.Placeholder is { Length: > 0 } text ? text : "原图暂时取不到";
-                return;
-            }
+                if (source is null)
+                {
+                    hint.Text = asset.Placeholder is { Length: > 0 } text ? text : "原图暂时取不到";
+                    return;
+                }
 
-            host.Children.Remove(hint);
-            var image = new Image
-            {
-                Source = source,
-                Stretch = Stretch.Uniform,
-                Margin = new Thickness(24)
-            };
-            image.MouseLeftButtonDown += (_, args) => args.Handled = true;
-            host.Children.Add(image);
+                host.Children.Remove(hint);
+                var image = new Image
+                {
+                    Source = source,
+                    Stretch = Stretch.Uniform,
+                    Margin = new Thickness(24)
+                };
+                image.MouseLeftButtonDown += (_, args) => args.Handled = true;
+                host.Children.Add(image);
+            });
         }
         catch (Exception)
         {
-            hint.Text = "原图暂时取不到";
+            _ = host.Dispatcher.BeginInvoke(() => hint.Text = "原图暂时取不到");
         }
     }
 }
