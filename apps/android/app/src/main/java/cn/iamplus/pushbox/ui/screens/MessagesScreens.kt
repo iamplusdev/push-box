@@ -124,6 +124,7 @@ import cn.iamplus.pushbox.data.MessageRow
 import cn.iamplus.pushbox.data.parseSlotBlob
 import cn.iamplus.pushbox.sync.SyncEngine
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -460,6 +461,17 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
     }
 
     val listState = rememberLazyListState()
+    // 接近顶部就自动补一页：加载入口本身就是列表第一项，能看到它说明人已经在翻旧账了。
+    // 只认"滚动进行中"这一个条件：大屏上整段历史一屏装得下时，光看下标会一页接一页
+    // 把全部历史拉完；搜索态没有"更早"这一说，直接不跑。
+    LaunchedEffect(listState, query) {
+        if (query != null) return@LaunchedEffect
+        snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { (scrolling, index) ->
+                if (scrolling && index <= LOAD_EARLIER_INDEX) vm.loadEarlier()
+            }
+    }
     var selected by remember { mutableStateOf<MessageRow?>(null) }
     var highlightId by remember { mutableStateOf<String?>(null) }
     // 从搜索结果点进来要落在命中那条上：定位完成前先把"滚到最新"按住，否则两个效果互相拽。
@@ -696,6 +708,9 @@ private const val FOCUS_HIGHLIGHT_MILLIS = 1_600L
 
 /** 距列表末尾不足两条就算"贴着底"：新消息可以跟随；再往上就是人在读历史，只报数不抢滚动。 */
 private const val NEAR_BOTTOM_ITEMS = 1
+
+/** 加载更早的那一项恒在列表第 0 位；可见下标走到 2 时提前补页，别等它真的顶到屏幕边。 */
+private const val LOAD_EARLIER_INDEX = 2
 
 /** 消息列的最大宽度：手机上看不出区别，平板上把内容收成一列读起来不费劲。 */
 private val CONTENT_MAX_WIDTH = 680.dp
