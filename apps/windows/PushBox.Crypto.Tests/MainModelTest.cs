@@ -132,6 +132,23 @@ public sealed class MainModelTest : IDisposable
     // ---- 时间线 ------------------------------------------------------------------------------------
 
     [Fact]
+    public void AnUnchangedTimelineReusesTheRowsItAlreadyBuilt()
+    {
+        // 每轮 Refresh 都重铺整条时间线，但内容没变的行不该重新分配 record——
+        // 大时间线上这一笔就是 O(n) 的新对象与随之而来的 GC
+        Seed(1, "m1", createdAt: At(2025, 12, 12, 8));
+        Seed(2, "m2", createdAt: At(2025, 12, 13, 8));
+        var model = Model();
+        model.Open(Channel, Grafana);
+
+        var first = model.Timeline();
+        var again = model.Timeline();
+
+        Assert.Equal(first.Count, again.Count);
+        for (var i = 0; i < first.Count; i++) Assert.Same(first[i], again[i]);
+    }
+
+    [Fact]
     public void TheTimelineSplitsByDayWithOneDividerPerDay()
     {
         Seed(1, "m1", createdAt: At(2025, 12, 12, 8));

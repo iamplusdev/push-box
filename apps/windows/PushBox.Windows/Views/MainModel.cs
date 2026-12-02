@@ -213,6 +213,19 @@ public sealed class MainModel
     /// <summary>正在等全文回捞的那几条（只影响这一行的文案，不改库里的任何状态）。</summary>
     private readonly HashSet<string> _expanding = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 每轮 Refresh 都从库里重铺整条时间线：内容没变的行复用上一轮的 record 实例，
+    /// 只给新到或改过的行分配。一条会话一桶（最多四桶），空闲预热换着铺别的会话时
+    /// 不会把当下这屏的桶挤掉。
+    /// </summary>
+    private const int RememberedTimelineBuckets = 4;
+    private readonly Dictionary<(string ChannelNo, string SenderId), Dictionary<string, MessageItem>>
+        _timelineBuckets = new();
+    private readonly List<(string ChannelNo, string SenderId)> _timelineBucketOrder = new();
+
+    /// <summary>日期头按标签复用：同一天在哪儿都长得一样，是纯值对象。</summary>
+    private readonly Dictionary<string, DateDivider> _dividers = new(StringComparer.Ordinal);
+
     /// <summary>当前时间线窗口的**上界**（取这一批时用的 from_seq）：打开会话时是"最新"，之后不变。</summary>
     private long _windowBelow = long.MaxValue;
 
@@ -886,32 +899,92 @@ public sealed class MainModel
     private IReadOnlyList<TimelineItem> BuildTimeline(IReadOnlyList<MessageRow> rows, ConversationItem? context)
     {
         var items = new List<TimelineItem>(rows.Count * 2);
+        var cache = context is null ? null : BucketFor(context);
         string? previousDay = null;
         long? previousTime = null;
+        // 发送者名与头像 token 只跟这条会话线有关：以前每条消息都拿 sender_id 做一次 sha256
+        var senderName = context?.DisplayName;
+        var avatarToken = context is not null ? DeviceClient.AvatarTokenFor(context.SenderId) : null;
         foreach (var m in rows)
         {
             var day = TimeFormat.DayKey(m.CreatedAt);
-            if (day != previousDay) items.Add(new DateDivider(TimeFormat.DateLabel(m.CreatedAt)));
+            if (day != previousDay)
+            {
+                var label = TimeFormat.DateLabel(m.CreatedAt);
+                if (!_dividers.TryGetValue(label, out var divider))
+                    _dividers[label] = divider = new DateDivider(label);
+                items.Add(divider);
+            }
             previousDay = day;
-            
+
             // 时间智能分组：5分钟内的连续消息只显示一次时间戳
             var showTimestamp = previousTime == null || 
                 (m.CreatedAt - previousTime.Value) > 5 * 60 * 1000L ||
                 day != TimeFormat.DayKey(previousTime.Value);
             previousTime = m.CreatedAt;
-            
+
             // body ?: summary ?: title 三选一：Android 也是三选一，同一条消息两端才会显示同一段文字
             // §9.2 对齐 Android MessageBubble：带上发送者名称与头像 token（从当前会话取）
-            var senderName = context?.DisplayName;
-            var avatarToken = context is not null ? DeviceClient.AvatarTokenFor(context.SenderId) : null;
-            items.Add(new MessageItem(m.MsgId, m.Seq, m.ChannelNo, m.SenderId,
-                m.Body ?? m.Summary ?? m.Title ?? string.Empty, m.Level,
-                TimeFormat.TypeLabel(m.MsgType), m.CreatedAt, m.MediaCount, m.MediaStatus, m.LinkUrl,
-                m.Truncated, _expanding.Contains(m.MsgId), senderName, avatarToken, showTimestamp,
-                m.MediaW, m.MediaH));
+            var text = m.Body ?? m.Summary ?? m.Title ?? string.Empty;
+            var expanding = _expanding.Contains(m.MsgId);
+            var typeLabel = TimeFormat.TypeLabel(m.MsgType);
+            if (cache is not null && cache.TryGetValue(m.MsgId, out var reused)
+                && Unchanged(reused, m, text, typeLabel, senderName, avatarToken, showTimestamp, expanding))
+            {
+                items.Add(reused);
+                continue;
+            }
+
+            var item = new MessageItem(m.MsgId, m.Seq, m.ChannelNo, m.SenderId,
+                text, m.Level, typeLabel, m.CreatedAt, m.MediaCount, m.MediaStatus, m.LinkUrl,
+                m.Truncated, expanding, senderName, avatarToken, showTimestamp, m.MediaW, m.MediaH);
+            if (cache is not null) cache[m.MsgId] = item;
+            items.Add(item);
+        }
+
+        // 长期开着一条会话时，滚出窗口的行会留在桶里：超出口径就按这一轮真正铺过的键清一次
+        if (cache is not null && cache.Count > PageLimit * 4)
+        {
+            var live = new HashSet<string>(items.OfType<MessageItem>().Select(i => i.MsgId), StringComparer.Ordinal);
+            foreach (var stale in cache.Keys.Where(k => !live.Contains(k)).ToList()) cache.Remove(stale);
         }
         return items;
     }
+
+    /// <summary>当前会话线的行缓存，按最近使用排；超出四桶就把最久没铺的整桶扔掉。</summary>
+    private Dictionary<string, MessageItem> BucketFor(ConversationItem context)
+    {
+        var key = (context.ChannelNo, context.SenderId);
+        if (_timelineBuckets.TryGetValue(key, out var cache))
+        {
+            _timelineBucketOrder.Remove(key);
+            _timelineBucketOrder.Add(key);
+            return cache;
+        }
+
+        if (_timelineBuckets.Count >= RememberedTimelineBuckets)
+        {
+            var oldest = _timelineBucketOrder[0];
+            _timelineBucketOrder.RemoveAt(0);
+            _timelineBuckets.Remove(oldest);
+        }
+
+        cache = new Dictionary<string, MessageItem>(StringComparer.Ordinal);
+        _timelineBuckets[key] = cache;
+        _timelineBucketOrder.Add(key);
+        return cache;
+    }
+
+    /// <summary>这一行要写的每个字段都与上一轮相同，才值得复用那个 record。</summary>
+    private static bool Unchanged(MessageItem old, MessageRow m, string text, string? typeLabel,
+        string? senderName, string? avatarToken, bool showTimestamp, bool expanding) =>
+        old.Seq == m.Seq && old.ChannelNo == m.ChannelNo && old.SenderId == m.SenderId
+        && old.Text == text && old.Level == m.Level && old.MsgTypeLabel == typeLabel
+        && old.CreatedAt == m.CreatedAt && old.MediaCount == m.MediaCount
+        && old.MediaStatus == m.MediaStatus && old.LinkUrl == m.LinkUrl
+        && old.Truncated == m.Truncated && old.Expanding == expanding
+        && old.SenderName == senderName && old.SenderAvatarToken == avatarToken
+        && old.ShowTimestamp == showTimestamp && old.MediaW == m.MediaW && old.MediaH == m.MediaH;
 
     private void Raise() => Changed?.Invoke();
 }
