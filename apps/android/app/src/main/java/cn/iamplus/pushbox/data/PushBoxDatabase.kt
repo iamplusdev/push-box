@@ -50,10 +50,7 @@ data class MessageRow(
      * 详情页要显示"展开全文"并按 msg_id 回捞服务端全文。
      */
     @ColumnInfo(name = "truncated") val truncated: Boolean = false,
-) {
-    /** 第 idx 槽的终态。库里没有这一项返回 null，调用方按"未知"处理、照常尝试取图。 */
-    fun slotStatus(idx: Int): String? = parseSlotBlob(mediaSlots)[idx]
-}
+)
 
 /** 解析 `idx:status` 逗号串。畸形项（无冒号、槽号非数字）直接跳过，不让一列脏数据毁掉整条消息。 */
 internal fun parseSlotBlob(blob: String?): Map<Int, String> {

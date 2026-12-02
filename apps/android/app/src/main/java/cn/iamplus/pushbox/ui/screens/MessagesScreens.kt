@@ -121,6 +121,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.iamplus.pushbox.data.MessageRow
+import cn.iamplus.pushbox.data.parseSlotBlob
 import cn.iamplus.pushbox.sync.SyncEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -794,6 +795,9 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
     val colors = LocalPushBoxColors.current
     val context = LocalContext.current
     val text = messageText(row)
+    // 槽位状态是行级的一份逗号串：九宫格每格各调一次 slotStatus 就是每格 split 一遍，
+    // 一屏几十格全是重复解析。按这一行的 blob remember 成 Map，格子只查表。
+    val slots = remember(row.mediaSlots) { parseSlotBlob(row.mediaSlots) }
     val accent = levelAccent(row.level)
     val longPressMs = LocalViewConfiguration.current.longPressTimeoutMillis
     
@@ -866,7 +870,7 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                         .padding(10.dp)) {
                     // §4.5 图片链路：有媒体槽就先出图（竖排九宫格），正文（若有）在图下方
                     if (row.mediaCount > 0) {
-                        MediaGrid(row.msgId, row.mediaCount, row.mediaStatus) { idx -> row.slotStatus(idx) }
+                        MediaGrid(row.msgId, row.mediaCount, row.mediaStatus) { idx -> slots[idx] }
                     }
                     if (text.isNotBlank()) MarkdownBody(text)
                 }
