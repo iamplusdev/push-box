@@ -36,6 +36,16 @@ test('级别在界面上只露中文档位，wire 值留在提交层', () => {
   assert.match(util, /error: '错误'/)
 })
 
+test('秒级 cron 在保存/预览前被拦下，每分钟预设落在整分钟', () => {
+  const text = page()
+  // 预设本身必须是整分钟触发；* * * * * * 会被 msg_key 并成每分钟一条，看着像每 15 秒
+  assert.match(text, /\{ label: '每分钟', cron: '0 \* \* \* \* \*' \}/)
+  assert.match(text, /function cronLineError\(line: string\)/)
+  assert.match(text, /parts\[0\] !== '0'/)
+  // 预览与保存两条路都要过这道闸
+  assert.equal((text.match(/const cronError = firstCronError\(\)/g) || []).length, 2)
+})
+
 test('formatInZone 只有一份实现，落在 utils/format.ts', () => {
   const view = page()
   assert.match(view, /import \{[^}]*formatInZone[^}]*\} from '@\/utils\/format'/)

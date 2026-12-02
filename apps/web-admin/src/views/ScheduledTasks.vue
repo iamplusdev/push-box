@@ -309,7 +309,8 @@
               </div>
               <div class="hint">
                 每行一条，需要 6 段（秒 分 时 日 月 周），Spring 不认 5 段 unix cron。
-                同时写「工作日 09:00」和「周末 12:00」就是一条任务两种作息；触发精度受扫描周期（默认 15 秒）限制。
+                秒字段必须写 0：扫描每 15 秒一轮、同一分钟只投一条，秒级规则会被并成每分钟一条。
+                同时写「工作日 09:00」和「周末 12:00」就是一条任务两种作息。
                 每条的下次触发点一次「预览」就会标在对应行上
               </div>
             </el-form-item>
@@ -538,6 +539,29 @@ function collectCrons(): string[] {
   return cronRows.value.map(line => line.trim()).filter(Boolean)
 }
 
+/**
+ * 秒字段只收 0：扫描每 15 秒一轮，且同一分钟共用一个 msg_key——
+ * 秒步长写法（例如每 30 秒）看着更密，实际会被幂等并成每分钟一条。与其静默变味，不如在保存前说清。
+ */
+function cronLineError(line: string): string {
+  const parts = line.trim().split(/\s+/)
+  if (parts.length !== 6) return '需要 6 段：秒 分 时 日 月 周'
+  if (parts[0] !== '0') {
+    return '秒字段必须写 0：调度器 15 秒扫一次、同一分钟只投一条，秒级规则会被合并；每分钟请用 0 * * * * *'
+  }
+  return ''
+}
+
+function firstCronError(): { index: number; message: string } | null {
+  for (let i = 0; i < cronRows.value.length; i++) {
+    const line = cronRows.value[i].trim()
+    if (!line) continue
+    const message = cronLineError(line)
+    if (message) return { index: i, message }
+  }
+  return null
+}
+
 function rowNextFire(cron: string) {
   const at = cronNextFires.value[cron.trim()]
   return at ? formatInZone(at, form.value.timezone || 'Asia/Shanghai') : ''
@@ -716,7 +740,7 @@ async function applyJson() {
 
 /** 6 段 cron（秒 分 时 日 月 周）——Spring CronExpression 不认 5 段 unix 写法。 */
 const cronPresets = [
-  { label: '每分钟', cron: '* * * * * *' },
+  { label: '每分钟', cron: '0 * * * * *' },
   { label: '每 5 分钟', cron: '0 */5 * * * *' },
   { label: '每小时', cron: '0 0 * * * *' },
   { label: '每天 09:00', cron: '0 0 9 * * *' },
@@ -906,6 +930,12 @@ async function handlePreview() {
     ElMessage.warning('cron 表达式必填')
     return
   }
+  const cronError = firstCronError()
+  if (cronError) {
+    focusTab('schedule')
+    ElMessage.warning(`第 ${cronError.index + 1} 条 cron：${cronError.message}`)
+    return
+  }
   previewLoading.value = true
   try {
     // 渲染留在服务端：Java 的 DateTimeFormatter 语法前端复刻不出来，两边一定会长歪
@@ -942,6 +972,12 @@ async function handleSave() {
   if (crons.length === 0) {
     focusTab('schedule')
     ElMessage.warning('cron 表达式必填')
+    return
+  }
+  const cronError = firstCronError()
+  if (cronError) {
+    focusTab('schedule')
+    ElMessage.warning(`第 ${cronError.index + 1} 条 cron：${cronError.message}`)
     return
   }
   // 分类是 allow-create 的下拉，没有 maxlength 可挡，超长只能在这儿拦：
