@@ -1393,6 +1393,75 @@ public sealed class MainWindowTest : IDisposable
         Assert.True(failure is null, failure?.ToString());
     }
 
+    /// <summary>
+    /// 引擎每落一帧都要重画一屏，而"会话表那一趟查询"以前是每帧在 UI 线程上扫一遍。现在它挂在
+    /// 那条路的线程池里，抬回来再画。判据落在两处：状态刚回来的同一拍里列表<b>还没动</b>
+    /// （同步版在这一刻已经画完第二行了），以及抬回来之后左栏与托盘的账是同一个数。
+    /// </summary>
+    [Fact]
+    public void AFrameRepaintQueriesOffTheUiThreadAndStaysConsistentWithTheTray()
+    {
+        _db.ApplyMessage(Msg(1, "m1", Grafana));
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var engine = new SyncEngine(_identities, _db, Offline(), new Silent());
+                var window = new MainWindow(_db, _identities,
+                    new ReadReporter(_db, _identities, Offline()),
+                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader(), engine)
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -10000,
+                    Top = -10000,
+                    ShowActivated = false
+                };
+                var tray = 0;
+                window.TrayRefresh += () => tray++;
+                window.Show();
+                Sta.PumpUntil(() => window.IsLoaded);
+                var list = (ListBox)window.FindName("ConversationList")!;
+                // 构造时那一趟（引擎初始状态）也是异步的：等它把第一行画上再往下走
+                Sta.PumpUntil(() => list.Items.Count == 1);
+                Sta.PumpFor(60);
+
+                // 第二个人说了话：库里多一条会话，未读数 +1
+                _db.ApplyMessage(Msg(2, "m2", "ops"));
+                var before = tray;
+
+                window.ApplyStateForTest(new SyncState.Online(2));
+
+                // 同一拍：查询还在池上，列表与托盘都还是旧账。这一句是"查询挪走了"的那个判据
+                Assert.Single(list.Items);
+                Assert.Equal(before, tray);
+
+                Sta.PumpUntil(() => list.Items.Count == 2 && window.TrayUnread == 2);
+                Assert.True(tray > before, "异步那趟画完没有通知托盘");
+                var items = list.Items.Cast<ConversationItem>().ToDictionary(c => c.SenderId);
+                Assert.Equal(1, items[Grafana].UnreadCount);
+                Assert.Equal(1, items["ops"].UnreadCount);
+
+                window.Close();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "帧后异步重画没有按时走完");
+        Assert.True(failure is null, failure?.ToString());
+    }
+
     private sealed class Silent : INotifier
     {
         public void Notify(MessageFrame message)

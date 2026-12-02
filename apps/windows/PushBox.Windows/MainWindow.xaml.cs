@@ -629,6 +629,10 @@ public partial class MainWindow : Window
     /// 会话列表每次都是现从库里取的，所以这里不需要模型配合做任何失效。</summary>
     public void Repaint() => Refresh();
 
+    /// <summary>用例入口：把引擎那条"状态变了 → 重取当前会话 + 异步抬会话表 → 画一屏"的路走一遍。
+    /// 真引擎的状态只跟网络事件走，用例等不到一个确定时刻；而这条路的要点正是"画是异步回来的"。</summary>
+    public void ApplyStateForTest(SyncState state) => ApplyEngineState(state);
+
     /// <summary>
     /// §8.4 W13 的验收点：通知点进来要落在<b>那一条</b>会话上。和从搜索结果点进去同一条路
     /// （先退出搜索态，否则会话列表被结果盖住），差别只在搜索那条是"清掉框"、这一条是"根本没用过框"。
@@ -710,6 +714,11 @@ public partial class MainWindow : Window
     /// 同一派发周期只画一次：落库高峰不把 Dispatcher 队列灌满。</summary>
     private int _refreshQueued;
 
+    /// <summary>最近一次"从库里抬会话表"的代数。查询已经在别的线程上跑时又来了更新的一屏
+    /// （用户点了会话、或者引擎又落了帧），回来的那一趟就是旧账，不能再盖到屏上。
+    /// 只在 UI 线程上读写。</summary>
+    private int _refreshEpoch;
+
     private void OnModelChanged()
     {
         if (!Dispatcher.CheckAccess())
@@ -739,10 +748,56 @@ public partial class MainWindow : Window
     {
         // 排过队的那次走到这里就算数；画到一半又有新帧落库，会再置位并排下一次
         Interlocked.Exchange(ref _refreshQueued, 0);
+        // 这一趟是同步问库的，比在飞的那次异步查询更新：让它的续延回来时自己作废
+        ++_refreshEpoch;
         // 会话表这一趟查询喂两处（左栏与托盘角标）：以前各问一次，等于每轮重画多扫一遍会话表
         var listed = Stopwatch.StartNew();
         var conversations = _model.Conversations();
         _switchListMs += listed.ElapsedMilliseconds;
+        RefreshWith(conversations);
+    }
+
+    /// <summary>
+    /// 引擎落帧之后的那条重画：会话表那一趟查询挪到线程池。<c>Conversations()</c> 对同一张表
+    /// 做一趟扫描并用锁护着（<see cref="Views.MainModel.Conversations"/> 底下是 DeviceStore 的
+    /// <c>_gate</c>），而它以前是每来一帧就在 UI 线程上扫一遍——帧密的时候那一拍正是输入和渲染
+    /// 排队的位置。抬回来的列表要再过一次代数：这一趟读的是旧账还是新账，只有 UI 线程上那枚
+    /// <see cref="_refreshEpoch"/> 说了算。文案几处都写"帧"是因为它由引擎状态变更驱动。
+    ///
+    /// 用户直接操作的那几条路（点会话、换主题、重画）仍然是同步的 <see cref="Refresh"/>：
+    /// 那些路径没有"一拍之后还会再来一帧"的兜底，异步化只会让点下去的反馈凭空晚一帧。
+    /// </summary>
+    private async Task RefreshAfterFrameAsync()
+    {
+        Interlocked.Exchange(ref _refreshQueued, 0);
+        var epoch = ++_refreshEpoch;
+        var listed = Stopwatch.StartNew();
+        IReadOnlyList<ConversationItem> conversations;
+        try
+        {
+            conversations = await Task.Run(() => _model.Conversations()).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // 问库失败就留着屏上这一份：下一帧落库还会再来一次，不值得拿一次刷新去赌
+            return;
+        }
+
+        // 明确回 UI 线程：这个类的续延别处都靠 SynchronizationContext，但这一条是"画屏"，
+        // 没有可退让的余地（用例那种自己搭 Dispatcher 的线程上，同步上下文未必还在）
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (epoch != _refreshEpoch) return;
+            _switchListMs += listed.ElapsedMilliseconds;
+            RefreshWith(conversations);
+            // 落底必须排在"这一屏已经画进树里"之后：查询在飞的那段时间里先滚，滚的是旧 extent，
+            // 新补的那几行就停在屏幕下面，还会被 ScrollChanged 判成"用户自己翻上去了"
+            _ = ScrollToBottomAsync();
+        });
+    }
+
+    private void RefreshWith(IReadOnlyList<ConversationItem> conversations)
+    {
         _trayUnread = conversations.Sum(c => c.UnreadCount);
         // 托盘那一行先报：它读的是纯模型的账（未读数、连接状态），和这一屏画没画出来没有关系。
         // 放在 IsLoaded 之后会漏掉两种常态——"启动就最小化到托盘"根本没渲染过内容，
@@ -1188,8 +1243,9 @@ public partial class MainWindow : Window
         // 贴在底部就跟着滚到底、不数；正在往上翻历史才把这几种落进来（§9.3 的两条分支）
         if (_stuckToBottom) _newBelow = 0;
         else _newBelow += landed;
-        Refresh();
-        _ = ScrollToBottomAsync();
+        // 会话表那趟查询走线程池，抬回来再画这一屏；帧连发时旧的那趟靠代数自己作废。
+        // 落底跟着那一趟走（见 RefreshAfterFrameAsync）：先滚再画等于滚了个旧的底
+        _ = RefreshAfterFrameAsync();
     }
 
     /// <summary>点胶囊：回到底部，顺带清掉攒下的计数。</summary>
