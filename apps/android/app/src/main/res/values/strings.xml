@@ -304,6 +304,7 @@
     <string name="keepalive_guide_battery_settings">关闭智能省电 / 应用休眠</string>
     <string name="keepalive_guide_battery_settings_desc">在系统"电池 / 应用启动管理"里把 PushBox 设为"允许后台活动 / 不限制"，否则仍会被休眠。</string>
     <string name="keepalive_guide_done">我已知晓，进入 PushBox</string>
+    <string name="keepalive_skip">跳过</string>
 
     <!-- 会话长按菜单（§7.3：置顶 / 免打扰 / 重命名 / 清空） -->
     <string name="conv_action_pin">置顶</string>

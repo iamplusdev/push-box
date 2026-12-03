@@ -898,7 +898,7 @@ internal fun generateQrBitmap(content: String, size: Int): android.graphics.Bitm
 
 /** 电池优化白名单开关行（§7.2 D18）：读系统实时状态，从设置页返回后 tick++ 重新检查。 */
 @Composable
-internal fun KeepAliveBatteryRow() {
+internal fun KeepAliveBatteryRow(step: Int? = null) {
     val context = LocalContext.current
     var tick by remember { mutableStateOf(0) }
     val relaunch = rememberLauncherForActivityResult(
@@ -913,9 +913,15 @@ internal fun KeepAliveBatteryRow() {
         runCatching { relaunch.launch(intent) }
     }).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.keepalive_battery), style = MaterialTheme.typography.titleMedium)
+            val title = stringResource(R.string.keepalive_battery)
+            Text(
+                if (step != null) stringResource(R.string.keepalive_step, step, title) else title,
+                style = if (step != null) MaterialTheme.typography.titleSmall
+                    else MaterialTheme.typography.titleMedium,
+            )
             Text(stringResource(R.string.keepalive_battery_desc),
-                style = MaterialTheme.typography.bodyMedium,
+                style = if (step != null) MaterialTheme.typography.bodySmall
+                    else MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(stringResource(if (ignoring) R.string.keepalive_status_on else R.string.keepalive_status_off),
                 style = MaterialTheme.typography.labelSmall,
@@ -1084,64 +1090,78 @@ internal fun openBrandSpecific(context: Context, action: String) {
         .setData(Uri.parse("package:$pkg")))
 }
 
-/** §7.2 D18 首启保活引导页：逐项列出保活动作 + 实时状态；可跳过、不阻断使用。 */
+/** §7.2 D18 首启保活引导页：四项压成一屏，顶栏可随时跳过，不阻断使用。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun KeepAliveGuideScreen(onDone: () -> Unit) {
     val context = LocalContext.current
     Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.keepalive_guide_title)) })
+        TopAppBar(
+            title = { Text(stringResource(R.string.keepalive_guide_title)) },
+            actions = {
+                TextButton(onClick = onDone) { Text(stringResource(R.string.keepalive_skip)) }
+            },
+        )
     }) { inset ->
         Column(
             Modifier.fillMaxSize().padding(inset).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(stringResource(R.string.keepalive_guide_desc),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(4.dp))
-            Text(stringResource(R.string.keepalive_step, 1, stringResource(R.string.keepalive_battery)),
-                style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.keepalive_battery_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            KeepAliveBatteryRow()
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.keepalive_step, 2, stringResource(R.string.keepalive_autostart)),
-                style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.keepalive_autostart_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = {
+            Spacer(Modifier.height(6.dp))
+            KeepAliveBatteryRow(step = 1)
+            KeepAliveGuideActionRow(
+                step = 2,
+                title = R.string.keepalive_autostart,
+                desc = R.string.keepalive_autostart_desc,
+            ) {
                 runCatching {
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
                         .setData(Uri.parse("package:${context.packageName}")))
                 }
-            }) { Text(stringResource(R.string.keepalive_request)) }
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.keepalive_step, 3, stringResource(R.string.keepalive_guide_lock)),
-                style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.keepalive_guide_lock_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             // §7.2：按品牌给出"锁定后台任务"入口；无通用标准，只能尝试各家深链。
-            TextButton(onClick = {
-                openBrandSpecific(context, "recent_tasks")
-            }) { Text(stringResource(R.string.keepalive_request)) }
-            Spacer(Modifier.height(8.dp))
-            Text(stringResource(R.string.keepalive_step, 4, stringResource(R.string.keepalive_guide_battery_settings)),
-                style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.keepalive_guide_battery_settings_desc),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(onClick = {
-                openBrandSpecific(context, "power_saving")
-            }) { Text(stringResource(R.string.keepalive_request)) }
-            Spacer(Modifier.height(20.dp))
+            KeepAliveGuideActionRow(
+                step = 3,
+                title = R.string.keepalive_guide_lock,
+                desc = R.string.keepalive_guide_lock_desc,
+            ) { openBrandSpecific(context, "recent_tasks") }
+            KeepAliveGuideActionRow(
+                step = 4,
+                title = R.string.keepalive_guide_battery_settings,
+                desc = R.string.keepalive_guide_battery_settings_desc,
+            ) { openBrandSpecific(context, "power_saving") }
+            Spacer(Modifier.height(12.dp))
             Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.keepalive_guide_done))
             }
         }
+    }
+}
+
+/** 一屏里的单项：标题 + 一句说明，动作贴在右侧，不再各占一段。 */
+@Composable
+private fun KeepAliveGuideActionRow(
+    step: Int,
+    @StringRes title: Int,
+    @StringRes desc: Int,
+    onRequest: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.keepalive_step, step, stringResource(title)),
+                style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        TextButton(onClick = onRequest) { Text(stringResource(R.string.keepalive_request)) }
     }
 }
 

@@ -36,8 +36,10 @@ class HardcodedStringsSourceTest {
     @Test
     fun keepaliveStepNumbersUseOneTemplate() {
         val settings = fileContaining("internal fun KeepAliveGuideScreen(")
-        assertEquals(4, Regex("R\\.string\\.keepalive_step").findAll(settings).count())
+        // 四项压成一屏后只剩两处：电池行的 step 参数与共用的动作行各一处
+        assertEquals(2, Regex("R\\.string\\.keepalive_step").findAll(settings).count())
         assertFalse(settings.contains("Text(\"1) "))
+        assertFalse(settings.contains("\"\$step) "))
     }
 
     @Test

@@ -119,40 +119,60 @@
                        Text="这是这台电脑第一次连接 PushBox。密钥在本机生成，私钥不会离开这台电脑；服务器只知道它的公钥。" />
         </StackPanel>
 
-        <!-- 第 1 屏：注册 / 加入 -->
-        <StackPanel x:Name="EnrollPanel" Grid.Row="1">
-            <TextBlock Style="{StaticResource FieldLabel}" Text="服务器主机 / IP" />
-            <TextBox x:Name="ServerHostBox" Style="{StaticResource FieldBox}" Margin="0,0,0,14"
-                     ToolTip="例如 push.example.com 或 192.168.1.10" />
+        <!-- 第 1 屏：先问要创建还是恢复，服务器地址收进高级 -->
+        <StackPanel x:Name="ChoicePanel" Grid.Row="1">
+            <Button x:Name="ChooseCreateButton" Style="{DynamicResource Button.Primary}"
+                    Content="创建新的个人空间" HorizontalAlignment="Stretch" Click="OnChooseCreateClick" />
+            <Button x:Name="ChooseJoinButton" Style="{DynamicResource Button.Secondary}"
+                    Content="我有恢复码，加入已有空间" Margin="0,10,0,0"
+                    HorizontalAlignment="Stretch" Click="OnChooseJoinClick" />
+            <TextBlock Style="{StaticResource HintText}" Margin="0,12,0,0"
+                       Text="已经有空间（比如手机上建好的）就选第二项；新建会拿到一串恢复码，换机全靠它。" />
+        </StackPanel>
 
-            <TextBlock Style="{StaticResource FieldLabel}" Text="端口" />
-            <TextBox x:Name="ServerPortBox" Style="{StaticResource FieldBox}" Margin="0,0,0,14"
-                     HorizontalAlignment="Left" Width="120" Text="7404"
-                     ToolTip="默认 7404，留空使用默认端口" />
-
-            <CheckBox x:Name="UseHttpsCheckbox"
-                      Content="使用 HTTPS（SSL/TLS）" Margin="0,0,0,10" />
-            <TextBlock x:Name="GeneratedUrlBox" Style="{DynamicResource Text.Code}"
-                       Foreground="{DynamicResource Fg.Secondary}" TextWrapping="Wrap"
-                       Margin="0,0,0,14" />
+        <!-- 第 2 屏：选完之后的表单，服务器地址默认折叠 -->
+        <StackPanel x:Name="EnrollPanel" Grid.Row="1" Visibility="Collapsed">
+            <TextBlock x:Name="EnrollHeading" Style="{DynamicResource Text.H2}"
+                       Foreground="{DynamicResource Fg.Primary}" Text="创建新的个人空间" Margin="0,0,0,14" />
 
             <TextBlock Style="{StaticResource FieldLabel}" Text="设备名称（在手机的设备列表里会看到它）" />
-            <TextBox x:Name="NameBox" Style="{StaticResource FieldBox}" Margin="0,0,0,18" />
+            <TextBox x:Name="NameBox" Style="{StaticResource FieldBox}" Margin="0,0,0,14" />
 
-            <StackPanel x:Name="RecoveryPanel" Visibility="Collapsed">
+            <StackPanel x:Name="RecoveryPanel" Visibility="Collapsed" Margin="0,0,0,14">
                 <TextBlock Style="{StaticResource FieldLabel}" Text="恢复码" />
                 <TextBox x:Name="CodeBox" Style="{StaticResource FieldBox}" Margin="0,0,0,6" />
-                <TextBlock Style="{StaticResource HintText}" Margin="0,0,0,14"
+                <TextBlock Style="{StaticResource HintText}"
                            Text="在手机的「设置 → 设备信息」里能看到恢复码和二维码。加入之后这里不会再次显示它。" />
-                <Button x:Name="JoinConfirmButton" Style="{DynamicResource Button.Primary}"
-                        Content="加入" HorizontalAlignment="Left" Click="OnJoinConfirmClick" />
             </StackPanel>
 
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+            <Button x:Name="AdvancedToggle" Style="{DynamicResource Button.Secondary}"
+                    Content="高级：服务器地址" HorizontalAlignment="Left" Click="OnAdvancedToggleClick" />
+            <StackPanel x:Name="AdvancedPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="服务器主机 / IP" />
+                <TextBox x:Name="ServerHostBox" Style="{StaticResource FieldBox}" Margin="0,0,0,14"
+                         ToolTip="例如 push.example.com 或 192.168.1.10" />
+
+                <TextBlock Style="{StaticResource FieldLabel}" Text="端口" />
+                <TextBox x:Name="ServerPortBox" Style="{StaticResource FieldBox}" Margin="0,0,0,14"
+                         HorizontalAlignment="Left" Width="120" Text="7404"
+                         ToolTip="默认 7404，留空使用默认端口" />
+
+                <CheckBox x:Name="UseHttpsCheckbox"
+                          Content="使用 HTTPS（SSL/TLS）" Margin="0,0,0,10" />
+                <TextBlock x:Name="GeneratedUrlBox" Style="{DynamicResource Text.Code}"
+                           Foreground="{DynamicResource Fg.Secondary}" TextWrapping="Wrap"
+                           Margin="0,0,0,6" />
+                <TextBlock Style="{StaticResource HintText}"
+                           Text="用的是自建服务器才需要改这里；默认端口 7404。" />
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
                 <Button x:Name="CreateButton" Style="{DynamicResource Button.Primary}"
-                        Content="创建新的个人空间" Click="OnCreateClick" />
-                <Button x:Name="JoinButton" Style="{DynamicResource Button.Secondary}"
-                        Content="我有恢复码，加入已有空间" Margin="10,0,0,0" Click="OnJoinClick" />
+                        Content="创建" Click="OnCreateClick" />
+                <Button x:Name="JoinConfirmButton" Style="{DynamicResource Button.Primary}"
+                        Content="加入" Visibility="Collapsed" Click="OnJoinConfirmClick" />
+                <Button x:Name="BackButton" Style="{DynamicResource Button.Secondary}"
+                        Content="返回" Margin="10,0,0,0" Click="OnBackClick" />
             </StackPanel>
         </StackPanel>
 
