@@ -70,10 +70,13 @@
     <string name="channel_list_title">我的频道</string>
     <string name="channels_refresh">刷新</string>
     <string name="channel_actions">频道操作</string>
+    <string name="channel_detail_title">频道详情</string>
+    <string name="channel_detail_name">名称</string>
+    <string name="channel_detail_max_images">单次图片上限</string>
+    <string name="channel_detail_access">本机接入</string>
     <string name="channel_copy_no">复制频道号</string>
-    <!-- ⋮ 弹窗：四段分组标题 + 密钥那一段的两种状态。复制只上剪贴板、不把明文显示在屏上 -->
+    <!-- ⋮ 弹窗与详情页共用的分组标题。复制只上剪贴板、不把明文显示在屏上 -->
     <string name="channel_grp_access">频道信息</string>
-    <string name="channel_grp_secret">密钥</string>
     <string name="channel_grp_govern">治理</string>
     <string name="channel_grp_danger">改号与清理</string>
     <string name="channel_copy_secret">复制密钥</string>

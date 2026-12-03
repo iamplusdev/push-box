@@ -890,6 +890,10 @@ public sealed class MainModel
     /// <summary>同步引擎的状态翻译成顶栏那一行话。菜单只有 60px 宽，一行字就够——
     /// 原来那句"离线，正在重连（socket 断了）"会把这一栏撑成一堵字墙，
     /// 所以正文只留两字的判断，原因挪到 <see cref="StateDetail"/> 的悬停提示里。</summary>
+    /// <summary>健康时左栏只留一颗状态点：那一行"在线"每次扫过都是零信息量。
+    /// 连接中/离线/异常才占用文字位，原因仍可悬停查看。</summary>
+    public static bool ShowsStateText(SyncState state) => state is not SyncState.Online;
+
     public static string DescribeState(SyncState state) => state switch
     {
         SyncState.Online => "在线",

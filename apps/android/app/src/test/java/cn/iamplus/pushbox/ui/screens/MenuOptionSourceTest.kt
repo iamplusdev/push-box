@@ -21,9 +21,10 @@ class MenuOptionSourceTest {
         assertTrue(messages.contains("MenuOption(stringResource(R.string.message_action_delete),"))
         assertTrue(messages.contains("danger = true, onClick = { confirmDelete = true })"))
 
-        val channels = fileContaining("internal fun ChannelActionsDialog(")
-        assertTrue(channels.contains("R.string.channel_clear),\n                        danger = true"))
-        assertTrue(channels.contains("R.string.channel_archive),\n                        danger = true"))
+        // 清空/归档从 ⋮ 搬进了详情页的危险分组，配色口径不变
+        val detail = fileContaining("internal fun ChannelDetailScreen(")
+        assertTrue(detail.contains("R.string.channel_clear),\n                danger = true"))
+        assertTrue(detail.contains("R.string.channel_archive),\n                danger = true"))
     }
 
     private fun fileContaining(marker: String): String {

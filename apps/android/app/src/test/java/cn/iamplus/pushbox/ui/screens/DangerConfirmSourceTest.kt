@@ -17,15 +17,17 @@ class DangerConfirmSourceTest {
 
     @Test
     fun leaveAndRotateAskBeforeCallingTheViewModel() {
-        val channels = fileContaining("internal fun ChannelListRow(")
+        // 从行内 ⋮ 搬进详情页之后，确认框仍是发请求前的那一道：文案与危险分组都还在
+        val channels = fileContaining("internal fun ChannelDetailScreen(")
         assertTrue(channels.contains("R.string.channel_leave_title"))
         assertTrue(channels.contains("R.string.channel_leave_desc"))
         assertTrue(channels.contains("R.string.channel_rotate_title"))
-        assertTrue(channels.contains("onUnsubscribe = { unsubscribeTarget = ch }"))
-        assertTrue(channels.contains("onRotate = { rotateTarget = ch }"))
-        // 直连 ViewModel 的那两行必须已经消失，否则确认框只是一层装饰
-        assertFalse(channels.contains("onUnsubscribe = { vm.leave(identity, ch.channelNo) }"))
-        assertFalse(channels.contains("onRotate = { vm.rotate(identity, ch.channelNo) }"))
+        assertTrue(channels.contains("DangerConfirmDialog("))
+        // 列表行只负责跳详情，不再直接发请求
+        val row = channels.substringAfter("internal fun ChannelListRow(")
+            .substringBefore("internal fun ChannelActionsDialog(")
+        assertFalse(row.contains("vm.leave("))
+        assertFalse(row.contains("vm.rotate("))
     }
 
     @Test

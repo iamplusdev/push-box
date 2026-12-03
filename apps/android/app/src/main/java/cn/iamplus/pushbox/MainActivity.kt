@@ -597,6 +597,8 @@ private fun MainShell(identity: Identity,
     var openFocus by rememberSaveable { mutableStateOf<String?>(null) }
     // 「添加频道」弹层由顶栏的 + 触发；弹层本身在 ChannelsTab 里，状态放这儿让顶栏够得着
     var channelSheet by rememberSaveable { mutableStateOf(false) }
+    // 频道详情也由这一层管：顶栏要换成返回箭头，底栏再点一次「频道」要能回到列表
+    var openChannelDetail by rememberSaveable { mutableStateOf<String?>(null) }
     // null 是"还没读到第一帧"，与"一条会话都没有"必须分开：
     // 冷启动时把空列表当结果，列表页会先闪一屏"还没有会话"。
     val messagesVm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
@@ -615,7 +617,6 @@ private fun MainShell(identity: Identity,
         openFocus = target?.focusMsgId
     }
     val conn by app.connection.collectAsState()
-    val (connLabel, connColor) = connectionLabel(conn)
     // §7.2 省电模式应对：低电量模式或轮询模式下，实时性下降，顶栏显式提示可能延迟
     val powerSave = rememberPowerSaveMode()
     val polling by app.pollingMode.collectAsState()
@@ -644,10 +645,26 @@ private fun MainShell(identity: Identity,
 
     // 二级页里系统返回键先回设置首屏，不退到底栏
     BackHandler(enabled = tab == 2 && openSettingsPage != null) { settingsPage = null }
+    // 频道详情是从列表里点进来的二级页，返回先回列表
+    BackHandler(enabled = tab == 1 && openChannelDetail != null) { openChannelDetail = null }
 
     Scaffold(topBar = {
         val page = openSettingsPage
-        if (tab == 2 && page != null) {
+        if (tab == 1 && openChannelDetail != null) {
+            PushBoxTopBar(
+                title = {
+                    Text(stringResource(R.string.channel_detail_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                },
+                navigationIcon = {
+                    IconButton(onClick = { openChannelDetail = null }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(R.string.action_back))
+                    }
+                })
+        } else if (tab == 2 && page != null) {
             PushBoxTopBar(
                 title = {
                     Text(stringResource(page.title),
@@ -669,9 +686,8 @@ private fun MainShell(identity: Identity,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }, actions = {
-                // 顶栏读的是 SyncEngine 镜像进来的真实状态，不再写死"连接中"
-                Text(connLabel, style = MaterialTheme.typography.labelSmall, color = connColor,
-                    modifier = Modifier.padding(horizontal = 8.dp))
+                // 健康状态只留一颗小点；连接中/断开才出一行字，异常时才占顶栏
+                ConnectionStatus(conn)
                 if (tab == 1) {
                     IconButton(onClick = { channelSheet = true }) {
                         Icon(Icons.Filled.Add,
@@ -691,6 +707,8 @@ private fun MainShell(identity: Identity,
             selected = tab, onSelect = {
                 // 在二级页里再点一次当前分栏，回到该分栏的首页
                 if (it != tab || tab == 2) settingsPage = null
+                // 换走或再点一次「频道」都回列表；详情不属于底栏的任何一格
+                if (it != 1 || tab == 1) openChannelDetail = null
                 // 换个分栏就把「添加频道」弹层收掉：它只属于频道页的顶栏
                 if (it != 1) channelSheet = false
                 tab = it
@@ -708,11 +726,29 @@ private fun MainShell(identity: Identity,
                     onOpen = { row, focus -> showConversation(ConversationTarget(row, focus)) },
                     onNavigateToChannels = { tab = 1; channelSheet = true })
                 1 -> ChannelsTab(identity, content,
-                    addOpen = channelSheet, onAddOpenChange = { channelSheet = it })
+                    addOpen = channelSheet, onAddOpenChange = { channelSheet = it },
+                    detailChannelNo = openChannelDetail, onOpenDetail = { openChannelDetail = it })
                 else -> SettingsTab(identity, openSettingsPage,
                     onPage = { settingsPage = it?.name }, modifier = content, onLogout = onLogout)
             }
         }
+    }
+}
+
+/**
+ * 顶栏的连接状态：在线只留一颗小点，连接中/断开才出一行字。
+ * 健康状态下"已连接"三个字每看一眼都没有信息量；异常状态另有 DelayBanner 兜底。
+ */
+@Composable
+private fun ConnectionStatus(state: SyncEngine.State) {
+    val (label, color) = connectionLabel(state)
+    if (state is SyncEngine.State.Online) {
+        Box(Modifier.padding(horizontal = 12.dp).size(8.dp)
+            .background(color, CircleShape)
+            .semantics { contentDescription = label })
+    } else {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = color,
+            modifier = Modifier.padding(horizontal = 8.dp))
     }
 }
 

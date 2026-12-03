@@ -1326,6 +1326,9 @@ public partial class MainWindow : Window
         StatusDot.Fill = BrushOf(token);
         StatusText.Foreground = BrushOf(token);
         StatusDot.Visibility = Visibility.Visible;
+        // 健康时只留一颗绿点：一行"在线"在 60px 宽的一栏里每次扫过都是零信息量，
+        // 异常（连接中/离线/要人处理）才把两个字放出来；悬停提示两种状态都保留
+        StatusText.Visibility = MainModel.ShowsStateText(state) ? Visibility.Visible : Visibility.Collapsed;
         // 帧落库后引擎会把 Online 的游标往前推，所以"有新消息"到这里就是"重取当前会话那一批 + 重画"。
         // 不重取的话新消息只进库不进屏——它正是 §9.3 那句"当前会话内来新消息要跟着滚到底"的前提
         var landed = _model.Reload();

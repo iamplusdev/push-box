@@ -596,6 +596,13 @@ public sealed class MainModelTest : IDisposable
         Assert.Equal("State.Connecting", MainModel.StateToken(new SyncState.Connecting()));
         Assert.Equal("Level.Error", MainModel.StateToken(new SyncState.Blocked("x")));
         Assert.Equal("Fg.Secondary", MainModel.StateToken(new SyncState.Idle()));
+
+        // 在线只留一颗点：那一行字是常驻噪音；其余状态还得靠文字说清是什么状态
+        Assert.False(MainModel.ShowsStateText(new SyncState.Online(1L)));
+        Assert.True(MainModel.ShowsStateText(new SyncState.Connecting()));
+        Assert.True(MainModel.ShowsStateText(new SyncState.Offline("x", TimeSpan.Zero)));
+        Assert.True(MainModel.ShowsStateText(new SyncState.Blocked("x")));
+        Assert.True(MainModel.ShowsStateText(new SyncState.Idle()));
     }
 
     [Fact]
