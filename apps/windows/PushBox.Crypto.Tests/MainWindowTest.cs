@@ -245,14 +245,14 @@ public sealed class MainWindowTest : IDisposable
                 Sta.PumpUntil(() => window.IsLoaded);
                 Sta.PumpUntil(() => window.ConversationEmptyTitleProbe.Length > 0);
 
-                // 库里空着、回放还没回话：不许说"还没有频道"，也没有可点的按钮
+                // 库里空着、回放还没回话：不许说"还没有会话"，也没有可点的按钮
                 Assert.Equal("正在同步会话…", window.ConversationEmptyTitleProbe);
                 Assert.Equal(MainModel.EmptyAction.None, window.ConversationEmptyActionProbe);
                 Assert.Equal(Visibility.Collapsed, window.ConversationEmptyButtonProbe);
 
                 // 回放说"确实没有"：换成建频道那颗
                 window.EndRestore(ReplayOutcome.Completed);
-                Sta.PumpUntil(() => window.ConversationEmptyTitleProbe == "还没有频道");
+                Sta.PumpUntil(() => window.ConversationEmptyTitleProbe == "还没有会话");
                 Assert.Equal(MainModel.EmptyAction.CreateChannel, window.ConversationEmptyActionProbe);
                 Assert.Equal(Visibility.Visible, window.ConversationEmptyButtonProbe);
 

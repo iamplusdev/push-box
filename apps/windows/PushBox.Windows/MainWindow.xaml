@@ -228,11 +228,11 @@
                                   Width="64" Height="64" 
                                   Stretch="Uniform"
                                   Margin="0,0,0,16"/>
-                            <TextBlock x:Name="ConversationEmptyTitle" Text="还没有频道" Style="{DynamicResource Text.H3}" 
+                            <TextBlock x:Name="ConversationEmptyTitle" Text="还没有会话" Style="{DynamicResource Text.H3}" 
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource Fg.Primary}"
                                        Margin="0,0,0,8"/>
-                            <TextBlock x:Name="ConversationEmptyDetail" Text="在手机上创建频道，或用 curl 发送第一条消息" Style="{DynamicResource Text.Small}"
+                            <TextBlock x:Name="ConversationEmptyDetail" Text="每个频道、每位发送者各成一条会话" Style="{DynamicResource Text.Small}"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource Fg.Secondary}"
                                        TextWrapping="Wrap"

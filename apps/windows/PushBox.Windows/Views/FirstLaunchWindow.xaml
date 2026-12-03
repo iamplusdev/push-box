@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PushBox.Windows.Controls"
-        Title="接入 PushBox"
+        Title="连接你的 PushBox"
         Width="460"
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
@@ -113,7 +113,7 @@
         <!-- 抬头 -->
         <StackPanel Grid.Row="0" Margin="0,0,0,20">
             <TextBlock Style="{DynamicResource Text.H1}" Foreground="{DynamicResource Fg.Primary}"
-                       Text="接入 PushBox" />
+                       Text="连接你的 PushBox" />
             <TextBlock Style="{DynamicResource Text.Small}" Foreground="{DynamicResource Fg.Secondary}"
                        TextWrapping="Wrap" Margin="0,6,0,0"
                        Text="这是这台电脑第一次连接 PushBox。密钥在本机生成，私钥不会离开这台电脑；服务器只知道它的公钥。" />
@@ -159,7 +159,7 @@
         <!-- 第 2 屏：新空间的恢复码只在这里出现一次 -->
         <StackPanel x:Name="BackupPanel" Grid.Row="1" Visibility="Collapsed">
             <TextBlock Style="{DynamicResource Text.H2}" Foreground="{DynamicResource Fg.Primary}"
-                       Text="请抄下这台空间的恢复码" />
+                       Text="这是你的恢复码" />
             <TextBlock Style="{DynamicResource Text.Small}" Foreground="{DynamicResource Fg.Secondary}"
                        TextWrapping="Wrap" Margin="0,6,0,16"
                        Text="它是唯一的「账号」：换机、加第二台设备都靠它。服务端只存它的哈希，所以丢了没法找回。" />

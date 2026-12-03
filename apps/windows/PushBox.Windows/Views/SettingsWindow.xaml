@@ -176,11 +176,11 @@
                                 Style="{DynamicResource Button.Accent}" />
                     </StackPanel>
 
-                    <!-- 接入信息卡片 -->
+                    <!-- 频道信息卡片 -->
                     <Border x:Name="IssuedCard" Visibility="Collapsed" Style="{StaticResource CardStyle}">
                         <StackPanel>
                             <TextBlock Style="{DynamicResource Text.H3}" Foreground="{DynamicResource Accent}">
-                                <Run FontFamily="{DynamicResource Font.Icon}" Text="&#xE73E;" /><Run Text=" 接入信息（密钥只显示这一次）" />
+                                <Run FontFamily="{DynamicResource Font.Icon}" Text="&#xE73E;" /><Run Text=" 频道信息（密钥只显示这一次）" />
                             </TextBlock>
                                     <TextBlock x:Name="IssuedNo" Style="{DynamicResource Text.Code}" Margin="0,10,0,0"
                                        Foreground="{DynamicResource Fg.Primary}" />
@@ -194,7 +194,7 @@
                                         Style="{DynamicResource Button.Primary}" />
                                 <Button Content="复制密钥" Margin="10,0,0,0" Click="OnCopySecret"
                                         Style="{DynamicResource Button.Primary}" />
-                                <Button Content="复制 curl" Margin="10,0,0,0" Click="OnCopyCurl"
+                                <Button Content="复制投递命令" Margin="10,0,0,0" Click="OnCopyCurl"
                                         Style="{DynamicResource Button.Primary}" />
                                 <Button Content="收起来" Margin="10,0,0,0" Click="OnDismissIssued"
                                         Style="{DynamicResource Button.Secondary}" />
@@ -236,14 +236,14 @@
                     </StackPanel>
                     
                     <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                        <CheckBox x:Name="FilterOnly" Content="只接收已接入的频道" FontSize="{x:Static controls:MarkdownStyle.SmallSize}"
+                        <CheckBox x:Name="FilterOnly" Content="只接收已加入的频道" FontSize="{x:Static controls:MarkdownStyle.SmallSize}"
                                   Foreground="{DynamicResource Fg.Primary}"
                                   Checked="OnToggleFilterOnly" Unchecked="OnToggleFilterOnly" />
                         <TextBlock x:Name="FilterOnlyLabel" Style="{DynamicResource Text.Label}" Margin="12,0,0,0"
                                    VerticalAlignment="Center" Text="未开启"
                                    Foreground="{DynamicResource Fg.Secondary}" />
                     </StackPanel>
-                    <TextBlock Text="开启后这台电脑只收已接入频道的消息；其余频道仍在服务器上好着，只是这台不弹。关掉即恢复全收，接入关系不会丢。"
+                    <TextBlock Text="开启后这台电脑只收已加入频道的消息；其余频道仍在服务器上好着，只是这台不弹。关掉即恢复全收，加入关系不会丢。"
                                Style="{DynamicResource Text.Label}" Margin="0,6,0,0" TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Secondary}" />
                     <TextBlock x:Name="FilterWarning" Style="{DynamicResource Text.Label}" Margin="0,6,0,0"
@@ -271,7 +271,7 @@
                                     <TextBlock Text="{Binding SummaryText}" Style="{DynamicResource Text.Label}"
                                                TextWrapping="Wrap"
                                                Foreground="{DynamicResource Fg.Secondary}" />
-                                    <!-- 接入状态是本机这一台的事，另一台设备上同一张列表可以全是"未接入" -->
+                                    <!-- 加入状态是本机这一台的事，另一台设备上同一张列表可以全是"未加入" -->
                                     <TextBlock Text="{Binding SubscriptionBadge}" Style="{DynamicResource Text.Label}"
                                                Foreground="{DynamicResource Level.Highlight}" />
                                 </StackPanel>
@@ -391,10 +391,10 @@
                                                    Margin="12,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
                                                    Text="删除全部历史消息与图片（各端同步）；频道与地址保留。"
                                                    Foreground="{DynamicResource Fg.Secondary}" />
-                                        <!-- 取消接入不需要密钥（这台设备本来就接进来过），所以它留在治理区而不是上面那格表单里；
+                                        <!-- 退出频道不需要密钥（这台设备本来就加入过），所以它留在治理区而不是上面那格表单里；
                                              副标题跟按钮同进退：按钮藏起来的行，说明也不能留在原地 -->
                                         <Button Grid.Row="3" Grid.Column="0" x:Name="LeaveButton" Width="140" Margin="0,5"
-                                                Content="取消接入" Visibility="Collapsed" Click="OnLeaveChannel"
+                                                Content="退出频道" Visibility="Collapsed" Click="OnLeaveChannel"
                                                 Style="{DynamicResource Button.Danger}" />
                                         <TextBlock Grid.Row="3" Grid.Column="1" x:Name="LeaveHint"
                                                    Style="{DynamicResource Text.Small}" Visibility="Collapsed"

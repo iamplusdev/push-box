@@ -852,7 +852,7 @@ public sealed class MainModelTest : IDisposable
     // ---- 空态的三态（§9.3）------------------------------------------------------------------------
 
     /// <summary>
-    /// 机器刚开、库还是空的：这时候不能说"还没有频道"。回放可能正把历史取回来，
+    /// 机器刚开、库还是空的：这时候不能说"还没有会话"。回放可能正把历史取回来，
     /// 而"还没有消息"会被当成服务端的结论——用户接着就去手机上又建一个频道。
     /// </summary>
     [Fact]
@@ -876,8 +876,8 @@ public sealed class MainModelTest : IDisposable
         model.EndRestore(ReplayOutcome.Completed);
 
         Assert.Equal(MainModel.EmptyPhase.Ready, model.Phase);
-        Assert.Equal("还没有频道", model.ConversationEmptyState.Title);
-        Assert.Equal("在手机上创建频道，或用 curl 发送第一条消息", model.ConversationEmptyState.Detail);
+        Assert.Equal("还没有会话", model.ConversationEmptyState.Title);
+        Assert.Equal("每个频道、每位发送者各成一条会话", model.ConversationEmptyState.Detail);
         Assert.Equal(MainModel.EmptyAction.CreateChannel, model.ConversationEmptyState.Action);
         Assert.Equal("还没有消息", model.TimelineEmptyState.Title);
         Assert.Equal(MainModel.EmptyAction.None, model.TimelineEmptyState.Action);

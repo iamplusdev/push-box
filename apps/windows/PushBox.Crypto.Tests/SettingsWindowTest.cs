@@ -38,7 +38,7 @@ public sealed class SettingsWindowTest : IDisposable
             "pbk_1a2b3c4d5e6f", "grp_001", "http://127.0.0.1:8081", null, 0L, "RC-AAAA-BBBB"));
     }
 
-    // ---- 频道名与接入行 ------------------------------------------------------------------------------
+    // ---- 频道名与加入行 ------------------------------------------------------------------------------
 
     [Fact]
     public void AnEmptyChannelNameFallsBackToTheDeviceAndIsCapped()
@@ -55,7 +55,7 @@ public sealed class SettingsWindowTest : IDisposable
     {
         var curl = new Issued("83271504", "sec_abc").CurlLine("http://127.0.0.1:8081/");
         // 入站接口是 POST {base}/message（不在 /api/v1 下），且 channel/secret 只认请求体：
-        // 这两条任何一处写错，抄过去的那一行就是一句永远 401 的假接入命令。
+        // 这两条任何一处写错，抄过去的那一行就是一句永远 401 的假投递命令。
         Assert.Contains("http://127.0.0.1:8081/message", curl);
         Assert.DoesNotContain("/api/v1/message", curl);
         Assert.Contains("\"channel\":\"83271504\"", curl);
@@ -112,10 +112,10 @@ public sealed class SettingsWindowTest : IDisposable
         Assert.Contains("强制校验 sender", row.SummaryText);
         Assert.Contains("只允许白名单", row.SummaryText);
         Assert.DoesNotContain("频道静默", row.SummaryText);
-        // §5.2 接入是设备级的：这一行的徽章说的是"这台电脑"，不是"这个频道"
-        Assert.Equal("未接入", row.SubscriptionBadge);
-        Assert.Contains("只接收已接入的频道", row.SubscriptionText);
-        Assert.Equal("已接入", (row with { Subscribed = true }).SubscriptionBadge);
+        // §5.2 加入是设备级的：这一行的徽章说的是"这台电脑"，不是"这个频道"
+        Assert.Equal("未加入", row.SubscriptionBadge);
+        Assert.Contains("只接收已加入的频道", row.SubscriptionText);
+        Assert.Equal("已加入", (row with { Subscribed = true }).SubscriptionBadge);
     }
 
     [Fact]
@@ -123,7 +123,7 @@ public sealed class SettingsWindowTest : IDisposable
     {
         var off = new ChannelPage(new[] { new ChannelRow(Channel, "监控", "info", 4, 60, 32768,
             false, false, 0, 0, 0, false, false) }, false);
-        // 开关关着＝全收，这条频道没接入也不算异常，界面不该吓人
+        // 开关关着＝全收，这条频道没加入也不算异常，界面不该吓人
         Assert.Equal(string.Empty, off.FilterWarning);
 
         var onButEmpty = new ChannelPage(Array.Empty<ChannelRow>(), true);
@@ -355,11 +355,11 @@ public sealed class SettingsWindowTest : IDisposable
 
         var joined = await model.JoinChannelAsync(" " + Channel + " ", " sec_abc ");
         Assert.True(joined.Ok, joined.Error);
-        Assert.Contains("已接入", joined.Value);
-        // 取消接入在服务端是幂等的：本来没接入也回成功，界面按"这台不再带它"报，而不是报一次失败
+        Assert.Contains("已加入", joined.Value);
+        // 退出频道在服务端是幂等的：本来没加入也回成功，界面按"这台不再带它"报，而不是报一次失败
         var left = await model.LeaveChannelAsync(Channel);
         Assert.True(left.Ok, left.Error);
-        Assert.Equal("已取消接入", left.Value);
+        Assert.Equal("已退出频道", left.Value);
     }
 
     [Fact]

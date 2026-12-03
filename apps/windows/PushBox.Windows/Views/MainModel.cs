@@ -355,12 +355,12 @@ public sealed class MainModel
         Raise();
     }
 
-    /// <summary>会话列表那半的空态。三句话都由 <see cref="Phase"/> 定，加载中与失败都不许说"还没有频道"。</summary>
+    /// <summary>会话列表那半的空态。三句话都由 <see cref="Phase"/> 定，加载中与失败都不许说"还没有会话"。</summary>
     public EmptyState ConversationEmptyState => _phase switch
     {
         EmptyPhase.Loading => new("正在同步会话…", "第一次打开要把服务端的会话取回来", EmptyAction.None),
         EmptyPhase.Failed => new("会话没取回来", "检查服务器地址与网络连接，然后重试", EmptyAction.Retry),
-        _ => new("还没有频道", "在手机上创建频道，或用 curl 发送第一条消息", EmptyAction.CreateChannel)
+        _ => new("还没有会话", "每个频道、每位发送者各成一条会话", EmptyAction.CreateChannel)
     };
 
     /// <summary>对话区那半的空态：打开的会话一条消息都没有时说什么。看的是同一次回放的结局。</summary>

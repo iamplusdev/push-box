@@ -58,13 +58,13 @@ public sealed record ChannelRow(string ChannelNo, string Name, string MaxLevel, 
     public string LevelText => SettingsModel.LevelName(MaxLevel);
 
     /// <summary>列表行那枚小徽章：一行塞不下整段解释，长短语留给治理区那一格。</summary>
-    public string SubscriptionBadge => Subscribed ? "已接入" : "未接入";
+    public string SubscriptionBadge => Subscribed ? "已加入" : "未加入";
 
-    /// <summary>接入是设备级的：同一张频道列表在手机上可以全是"已接入"、在这台 PC 上全是"未接入"，
+    /// <summary>加入是设备级的：同一张频道列表在手机上可以全是"已加入"、在这台 PC 上全是"未加入"，
     /// 所以这一格必须自己说清本机是哪一种，不能让人拿另一台设备的状态来推断。</summary>
     public string SubscriptionText => Subscribed
-        ? "这台电脑已接入该频道，会收到它的消息"
-        : "这台电脑未接入该频道：默认照样收得到，只有开启「只接收已接入的频道」之后才不弹";
+        ? "这台电脑已加入该频道，会收到它的消息"
+        : "这台电脑未加入该频道：默认照样收得到，只有开启「只接收已加入的频道」之后才不弹";
 
     /// <summary>列表行下面那行灰字：把最常被人改的三项放前面，剩下的看治理区。</summary>
     public string SummaryText
@@ -81,12 +81,12 @@ public sealed record ChannelRow(string ChannelNo, string Name, string MaxLevel, 
 }
 
 /// <summary>
-/// 一次 GET /channels 的界面视图：行 + 本机那个"只接收已接入频道"的开关。
+/// 一次 GET /channels 的界面视图：行 + 本机那个"只接收已加入频道"的开关。
 /// 开关的值来自服务端而不是本机记录——它写在 devices 表那一行上，另一台设备改了对这台也生效。
 /// </summary>
 public sealed record ChannelPage(IReadOnlyList<ChannelRow> Rows, bool SubscribedOnly)
 {
-    /// <summary>已接入的条数。用循环数而不是 LINQ：这一页的用例要能在没有 System.Linq 的语境里被读。</summary>
+    /// <summary>已加入的条数。用循环数而不是 LINQ：这一页的用例要能在没有 System.Linq 的语境里被读。</summary>
     public int JoinedCount
     {
         get
@@ -97,10 +97,10 @@ public sealed record ChannelPage(IReadOnlyList<ChannelRow> Rows, bool Subscribed
         }
     }
 
-    /// <summary>Android 的 channel_filter_only_empty：开了过滤却一条都没接入＝这台设备从此静默。
+    /// <summary>Android 的 channel_filter_only_empty：开了过滤却一条都没加入＝这台设备从此静默。
     /// 这是一个合法但极易误会的状态，界面要主动说出来而不是等人发现通知不来了。</summary>
     public string FilterWarning => SubscribedOnly && JoinedCount == 0
-        ? "已开启「只接收已接入的频道」，但一条都没接入——这台电脑现在收不到任何消息。"
+        ? "已开启「只接收已加入的频道」，但一条都没加入——这台电脑现在收不到任何消息。"
         : string.Empty;
 }
 
@@ -213,7 +213,7 @@ public sealed class SettingsModel
         {
             await _client.JoinChannelAsync(Identity(), channelNo.Trim(), secret.Trim(), ct)
                 .ConfigureAwait(false);
-            return Outcome<string>.Good("已接入，稍后该频道的消息会出现在会话列表");
+            return Outcome<string>.Good("已加入，稍后该频道的消息会出现在会话列表");
         }
         catch (Exception e)
         {
@@ -221,13 +221,13 @@ public sealed class SettingsModel
         }
     }
 
-    /// <summary>取消接入是幂等的：服务端本来就没接入时也回成功，界面按"已经不带这个频道"报。</summary>
+    /// <summary>退出频道是幂等的：服务端本来就没加入时也回成功，界面按"已经不带这个频道"报。</summary>
     public async Task<Outcome<string>> LeaveChannelAsync(string channelNo, CancellationToken ct = default)
     {
         try
         {
             await _client.LeaveChannelAsync(Identity(), channelNo, ct).ConfigureAwait(false);
-            return Outcome<string>.Good("已取消接入");
+            return Outcome<string>.Good("已退出频道");
         }
         catch (Exception e)
         {
@@ -235,7 +235,7 @@ public sealed class SettingsModel
         }
     }
 
-    /// <summary>切换"只接收已接入频道"。成功时 Value 是<b>服务端回显</b>的那一档，不是界面刚才勾上的那一档。</summary>
+    /// <summary>切换"只接收已加入频道"。成功时 Value 是<b>服务端回显</b>的那一档，不是界面刚才勾上的那一档。</summary>
     public async Task<Outcome<bool>> SetSubscriptionModeAsync(bool subscribedOnly,
         CancellationToken ct = default)
     {
@@ -252,10 +252,10 @@ public sealed class SettingsModel
     }
 
     /// <summary>过滤模式那一行的说明，与 Android 的 channel_filter_only_desc 同一条口径：
-    /// 接入关系不会因为关这个开关而丢，开关也不会因为接入第一个频道而自动打开。</summary>
+    /// 加入关系不会因为关这个开关而丢，开关也不会因为加入第一个频道而自动打开。</summary>
     public const string FilterOnlyHint =
-        "开启后这台电脑只收已接入频道的消息；其余频道仍在服务器上好着，只是这台不弹。"
-        + "关掉即恢复全收，接入关系不会丢。";
+        "开启后这台电脑只收已加入频道的消息；其余频道仍在服务器上好着，只是这台不弹。"
+        + "关掉即恢复全收，加入关系不会丢。";
 
     /// <summary>Android 的 <c>name.trim().ifEmpty { Build.MODEL }.take(24)</c>：留空就用本机设备名，上限 24 字。</summary>
     public static string ChannelNameFor(string? typed, string? deviceName)

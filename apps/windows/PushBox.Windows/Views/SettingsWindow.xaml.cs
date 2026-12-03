@@ -188,7 +188,7 @@ public partial class SettingsWindow : Window
         _filterLoading = true;
         FilterOnly.IsChecked = page.SubscribedOnly;
         _filterLoading = false;
-        FilterOnlyLabel.Text = page.SubscribedOnly ? "已开启：只收已接入的频道" : "未开启：全部照收";
+        FilterOnlyLabel.Text = page.SubscribedOnly ? "已开启：只收已加入的频道" : "未开启：全部照收";
         FilterWarning.Text = page.FilterWarning;
     }
 
@@ -244,7 +244,7 @@ public partial class SettingsWindow : Window
         GovMuted.IsChecked = row.Muted;
         GovWhitelist.IsChecked = row.SenderWhitelistMode;
         GovSubscriptionLine.Text = row.SubscriptionText;
-        // "取消接入"只出现在确实接入过的那一行：给没接入的行摆一个取消按钮，点了什么也不会变。
+        // "退出频道"只出现在确实加入过的那一行：给没加入的行摆一个退出按钮，点了什么也不会变。
         // 副标题跟按钮同进退——按钮藏了说明还留着，那一行就成了没有按钮的孤句
         LeaveButton.Visibility = row.Subscribed ? Visibility.Visible : Visibility.Collapsed;
         LeaveHint.Visibility = LeaveButton.Visibility;
@@ -393,7 +393,7 @@ public partial class SettingsWindow : Window
     {
         if (ChannelList.SelectedItem is not ChannelRow row) return;
         if (!Confirm("清空此频道？",
-                "删除该频道下的全部历史消息与图片（各端同步移除），频道本身与接入地址保留。此操作不可撤销。")) return;
+                "删除该频道下的全部历史消息与图片（各端同步移除），频道本身与投递地址保留。此操作不可撤销。")) return;
         _ = Run(async () =>
         {
             var done = await _model.ClearChannelAsync(row.ChannelNo);
