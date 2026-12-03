@@ -293,6 +293,8 @@ public partial class App : Application
         window.Closing += OnWindowClosing;
         window.TrayRefresh += () => RefreshTray(window);
         window.SettingsRequested += OpenSettings;
+        // 空态里的"新建或加入频道"：同一扇窗，但要明确落在频道页（已经开着时也要切回去）
+        window.ChannelsRequested += () => OpenSettings("channels");
         // 空态上的"重试"：再跑一次回放。引擎归这里，窗口只负责问
         window.RestoreRequested += () => _ = RestoreHistoryAsync(window);
         MainWindow = window;
@@ -455,10 +457,13 @@ public partial class App : Application
     /// W16 的设置窗。它由装配层开而不是主窗自己 new：主窗不认识频道、设备这些服务，
     /// 正如同它不认识托盘。同一份 <see cref="ClientSettings"/> 从这儿交回去，两个入口不会各存一份状态。
     /// </summary>
-    private void OpenSettings()
+    private void OpenSettings() => OpenSettings(null);
+
+    private void OpenSettings(string? panel)
     {
         if (_settingsWindow is { } open)
         {
+            if (panel is not null) open.ShowPanel(panel);
             open.Activate();
             return;
         }
@@ -469,6 +474,7 @@ public partial class App : Application
         {
             Owner = VisibleMainWindow
         };
+        if (panel is not null) window.ShowPanel(panel);
         // 频道换发号码、归档这些改动会让服务端广播 config 帧，也可能在帧到之前就想看一眼结果；
         // 关窗时补一次重画，主界面就不会停留在设置之前的那一份会话名与角标上
         window.Closed += (_, _) =>

@@ -284,6 +284,63 @@ public sealed class MainWindowTest : IDisposable
         Assert.True(failure is null, failure?.ToString());
     }
 
+    /// <summary>两处空态（右栏未选中 / 左栏确实没有会话）都该直达频道页，而不是让人自己翻设置。</summary>
+    [Fact]
+    public void BothEmptyStatesLeadStraightToTheChannelsPage()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var window = new MainWindow(_db, _identities,
+                    new ReadReporter(_db, _identities, Offline()),
+                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -10000,
+                    Top = -10000,
+                    ShowActivated = false
+                };
+                var channels = 0;
+                window.ChannelsRequested += () => channels++;
+                window.Show();
+                Sta.PumpUntil(() => window.IsLoaded);
+                Sta.PumpUntil(() => window.ConversationEmptyTitleProbe.Length > 0);
+
+                var right = (Button)window.FindName("NoConversationChannelsButton")!;
+                Assert.Equal(Visibility.Visible, right.Visibility);
+                Assert.Equal("新建或加入频道", right.Content);
+                right.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(1, channels);
+
+                // 左栏"确实没有会话"那颗：同一个去向，不是退回齿轮
+                window.EndRestore(ReplayOutcome.Completed);
+                Sta.PumpUntil(() => window.ConversationEmptyTitleProbe == "还没有会话");
+                var empty = (Button)window.FindName("ConversationEmptyButton")!;
+                Assert.Equal("新建或加入频道", empty.Content);
+                empty.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(2, channels);
+
+                window.Close();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "空态入口没有按时画完");
+        Assert.True(failure is null, failure?.ToString());
+    }
+
     /// <summary>
     /// 时间线是虚拟化的：这一屏 50 条历史只排看得见的那几行。
     /// 判据只能落在"生成出来的行数"上——<c>Timeline.Items</c> 是全量的（条目对象本来就在），

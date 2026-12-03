@@ -235,7 +235,11 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                 list == null -> LoadingState(label = stringResource(R.string.channel_loading))
                 list.isEmpty() -> EmptyState(Icons.Filled.Hub,
                     stringResource(R.string.channel_none_title),
-                    stringResource(R.string.channel_none_hint))
+                    stringResource(R.string.channel_none_hint)) {
+                    OutlinedButton(onClick = { onAddOpenChange(true) }) {
+                        Text(stringResource(R.string.channel_add_title))
+                    }
+                }
                 else -> list.forEachIndexed { index, ch ->
                     ChannelListRow(ch, busy = busy, secret = secrets[ch.channelNo],
                         onRotate = { rotateTarget = ch },

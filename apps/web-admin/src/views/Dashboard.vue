@@ -39,17 +39,27 @@
         <span>近 14 天消息量</span>
       </template>
       <div ref="chartEl" class="chart"></div>
-      <el-empty v-if="!loading && trend.length === 0" description="暂无数据" :image-size="80" />
+      <el-empty
+        v-if="!loading && trend.length === 0"
+        :description="stats.total_channels === 0 ? '还没有频道：新建一个并接上投递地址，消息量就会出现在这里' : '近 14 天还没有消息'"
+        :image-size="80"
+      >
+        <el-button v-if="stats.total_channels === 0" type="primary" @click="router.push('/channels')">
+          去新建频道
+        </el-button>
+      </el-empty>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import PageHeader from '@/components/PageHeader.vue'
 import { getOverview, type OverviewStats, type TrendPoint } from '@/api/messages'
 
+const router = useRouter()
 const loading = ref(false)
 const chartEl = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null

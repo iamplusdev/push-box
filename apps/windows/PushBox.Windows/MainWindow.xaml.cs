@@ -456,6 +456,9 @@ public partial class MainWindow : Window
     /// <summary>顶栏那颗齿轮：设置窗由装配层开（主窗不认识设置窗，正如它不认识托盘）。</summary>
     private void OnOpenSettings(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();
 
+    /// <summary>未选中会话那一栏的"新建或加入频道"：直达设置窗的频道页，而不是让人自己去翻。</summary>
+    private void OnChannelsFromEmpty(object sender, RoutedEventArgs e) => ChannelsRequested?.Invoke();
+
     /// <summary>
     /// 列表空态底下那一颗：三态里有话可做的只有两颗——"没取回来"重试回放，"确实没有"去建频道。
     /// 走哪条看模型这一轮给的 <see cref="MainModel.EmptyAction"/>，窗口不自己猜。
@@ -468,7 +471,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        SettingsRequested?.Invoke();
+        ChannelsRequested?.Invoke();
     }
 
     /// <summary>对话区那半的重试：引擎归装配层，这里只把话交出去。</summary>
@@ -658,6 +661,9 @@ public partial class MainWindow : Window
 
     /// <summary>点了顶栏的"设置"。开哪扇窗、给它哪些服务，都是装配那一层（App）的事。</summary>
     public event Action? SettingsRequested;
+
+    /// <summary>空态里的"新建或加入频道"：同样由装配层开窗，但明确落在频道页。</summary>
+    public event Action? ChannelsRequested;
 
     /// <summary>空态上那颗"重试"：再跑一次开机回放。引擎在装配层手里，这里只把话交出去。</summary>
     public event Action? RestoreRequested;
@@ -989,7 +995,7 @@ public partial class MainWindow : Window
         ConversationEmptyButton.Visibility =
             empty.Action == MainModel.EmptyAction.None ? Visibility.Collapsed : Visibility.Visible;
         ConversationEmptyButton.Content =
-            empty.Action == MainModel.EmptyAction.Retry ? "重试" : "打开设置创建频道";
+            empty.Action == MainModel.EmptyAction.Retry ? "重试" : "新建或加入频道";
         ConversationEmptyButton.Tag = empty.Action;
     }
 

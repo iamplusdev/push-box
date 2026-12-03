@@ -689,7 +689,7 @@ private fun MainShell(identity: Identity,
             when (tab) {
                 0 -> MessagesTab(identity, conversationsState, content,
                     onOpen = { row, focus -> showConversation(ConversationTarget(row, focus)) },
-                    onNavigateToChannels = { tab = 1 })
+                    onNavigateToChannels = { tab = 1; channelSheet = true })
                 1 -> ChannelsTab(identity, content,
                     addOpen = channelSheet, onAddOpenChange = { channelSheet = it })
                 else -> SettingsTab(identity, openSettingsPage,

@@ -398,6 +398,11 @@
                             <TextBlock Text="从左侧选一条会话线开始聊天" Style="{DynamicResource Text.H3}"
                                        HorizontalAlignment="Center"
                                        Foreground="{DynamicResource Fg.Primary}" />
+                            <!-- 一条会话都没有时这里就是唯一的入口：直达设置窗的频道页 -->
+                            <Button x:Name="NoConversationChannelsButton" Content="新建或加入频道"
+                                    Margin="0,16,0,0" HorizontalAlignment="Center"
+                                    Style="{DynamicResource Button.Accent}"
+                                    Click="OnChannelsFromEmpty" />
                         </StackPanel>
                     </Grid>
                 </Border>

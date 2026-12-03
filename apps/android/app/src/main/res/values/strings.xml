@@ -20,9 +20,9 @@
     <string name="state_disconnected">未连接</string>
     <string name="state_connecting">连接中</string>
     <string name="state_connected">已连接</string>
-    <string name="empty_conversations">还没有会话，去「频道」创建第一个频道</string>
-    <string name="empty_conversations_hint">每个频道、每位发送者各成一条会话</string>
-    <string name="empty_create_first_channel">创建第一个频道</string>
+    <string name="empty_conversations">还没有会话</string>
+    <string name="empty_conversations_hint">新建或加入一个频道，消息到达后这里就会出现会话</string>
+    <string name="empty_create_first_channel">添加频道</string>
     <string name="empty_messages">还没有消息</string>
     <string name="empty_messages_hint">这个频道有推送时会出现在这里</string>
     <string name="tab_messages">消息</string>
