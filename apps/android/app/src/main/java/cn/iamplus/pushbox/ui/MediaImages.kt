@@ -3,10 +3,12 @@ package cn.iamplus.pushbox.ui
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -34,6 +36,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -48,6 +51,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +66,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -88,6 +96,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+
+/**
+ * 根节点挂的 Snackbar 宿主。看图页是独立 Dialog 窗口，根窗口的 Snackbar 会被它盖住，
+ * 所以看图页自己再放一个宿主（见 [rememberMediaSaver] 的 hostState 参数）。
+ */
+internal val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState?> { null }
 
 /**
  * §4.5 图片链路的客户端缓存：内存 LruCache + 磁盘（cacheDir）两级，命中即返回，
@@ -376,7 +390,9 @@ private fun ImageViewer(msgId: String, count: Int, start: Int, mediaStatus: Stri
     val pager = rememberPagerState(initialPage = start.coerceIn(0, pages - 1)) { pages }
     var zoomed by remember { mutableStateOf(false) }
     var chromeVisible by remember { mutableStateOf(true) }
-    val save = rememberMediaSaver()
+    // 看图页是独立窗口：根宿主的 Snackbar 会被这层 Dialog 盖住，这里自带一个
+    val snackbar = remember { SnackbarHostState() }
+    val save = rememberMediaSaver(snackbar)
     Dialog(onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false)) {
@@ -425,6 +441,10 @@ private fun ImageViewer(msgId: String, count: Int, start: Int, mediaStatus: Stri
                     }
                 }
             }
+            SnackbarHost(snackbar, modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(16.dp))
         }
     }
 }
@@ -539,11 +559,13 @@ private fun ViewerPage(msgId: String, idx: Int, gone: Boolean, active: Boolean,
  * 早先这里是直接往 Download 目录 FileOutputStream：在 Android 10 之后那是一条必然 EACCES 的路，
  * 而调用处 runCatching 吞掉异常，用户看到的就是"点了没反应"。
  */
-internal suspend fun saveImageToGallery(context: Context, msgId: String, idx: Int): Boolean =
+internal data class ImageSaveResult(val ok: Boolean, val uri: Uri? = null)
+
+internal suspend fun saveImageToGallery(context: Context, msgId: String, idx: Int): ImageSaveResult =
     withContext(Dispatchers.IO) {
         try {
             val app = App.current
-            val identity = app.identity.load() ?: return@withContext false
+            val identity = app.identity.load() ?: return@withContext ImageSaveResult(false)
             val bytes = PushBoxApi(identity.baseUrl, app.http)
                 .fetchMedia(identity, msgId, idx, thumb = false)
             val mime = imageMimeOf(bytes)
@@ -558,30 +580,33 @@ internal suspend fun saveImageToGallery(context: Context, msgId: String, idx: In
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return@withContext false
+                    ?: return@withContext ImageSaveResult(false)
                 val written = runCatching {
                     resolver.openOutputStream(uri)?.use { it.write(bytes) } != null
                 }.getOrDefault(false)
                 if (!written) {
                     runCatching { resolver.delete(uri, null, null) }
-                    return@withContext false
+                    return@withContext ImageSaveResult(false)
                 }
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
+                // Q+ 有 MediaStore 的 content:// 才能给「查看」拿去起外部看图器
+                ImageSaveResult(true, uri)
             } else {
                 @Suppress("DEPRECATION")
                 val dir = File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_PICTURES), "PushBox")
-                if (!dir.exists() && !dir.mkdirs()) return@withContext false
+                if (!dir.exists() && !dir.mkdirs()) return@withContext ImageSaveResult(false)
                 val file = File(dir, name)
                 FileOutputStream(file).use { it.write(bytes) }
                 MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath),
                     arrayOf(mime), null)
+                // 8/9 落的是公共目录里的 File，file:// 直接交给外部应用会触发 FileUriExposedException
+                ImageSaveResult(true)
             }
-            true
         } catch (_: Exception) {
-            false
+            ImageSaveResult(false)
         }
     }
 
@@ -613,17 +638,38 @@ internal fun imageFileName(msgId: String, idx: Int, mime: String): String {
  * 26–28 的写公共目录要运行时权限；29+ 的 MediaStore 不要，也不该为了它去要一个系统不会再给的权限。
  */
 @Composable
-internal fun rememberMediaSaver(): (String, Int) -> Unit {
+internal fun rememberMediaSaver(
+    hostState: SnackbarHostState? = LocalSnackbarHostState.current,
+): (String, Int) -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val savedText = stringResource(R.string.image_saved)
     val failedText = stringResource(R.string.image_save_failed)
     val deniedText = stringResource(R.string.image_save_denied)
+    val viewText = stringResource(R.string.image_saved_view)
     var pending by remember { mutableStateOf<Pair<String, Int>?>(null) }
     fun save(msgId: String, idx: Int) {
         scope.launch {
-            val ok = saveImageToGallery(context, msgId, idx)
-            Toast.makeText(context, if (ok) savedText else failedText, Toast.LENGTH_SHORT).show()
+            val result = saveImageToGallery(context, msgId, idx)
+            if (!result.ok) {
+                Toast.makeText(context, failedText, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val uri = result.uri
+            // 8/9 只有公共目录里的 File，没有可交给外部看图器的 content://；退回轻提示
+            if (uri == null || hostState == null) {
+                Toast.makeText(context, savedText, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val choice = hostState.showSnackbar(savedText, actionLabel = viewText,
+                duration = SnackbarDuration.Long)
+            if (choice == SnackbarResult.ActionPerformed) {
+                runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, context.contentResolver.getType(uri) ?: "image/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                }
+            }
         }
     }
     val askStorage = rememberLauncherForActivityResult(

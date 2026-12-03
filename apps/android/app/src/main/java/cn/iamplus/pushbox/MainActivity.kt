@@ -76,11 +76,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -186,6 +189,7 @@ import cn.iamplus.pushbox.ui.rememberMediaSaver
 import cn.iamplus.pushbox.push.PushService
 import cn.iamplus.pushbox.push.SyncWorker
 import cn.iamplus.pushbox.ui.LocalPushBoxColors
+import cn.iamplus.pushbox.ui.LocalSnackbarHostState
 import cn.iamplus.pushbox.ui.PushBoxTheme
 import kotlinx.coroutines.Job
 import cn.iamplus.pushbox.ui.screens.*
@@ -502,28 +506,40 @@ private fun PushBoxRoot(deepLink: kotlinx.coroutines.flow.MutableStateFlow<Pair<
         }
     }
     val guided by app.keepAliveGuided.collectAsState()
-    when {
-        // 身份还没读回来：既不是"没注册"也不该画任何一屏，留一块不动的底
-        !identityReady -> LoadingState(Modifier.background(MaterialTheme.colorScheme.background))
-        live == null -> EnrollScreen(app, onDone = { refresh++ })
-        !guided -> {
-            // §7.2 D18 首启必经：没看过保活引导就拦一次，看完/跳过即放行
-            KeepAliveGuideScreen(onDone = { app.finishKeepAliveGuide() })
+    // 保存结果这类"带动作的轻提示"要在根节点有一处宿主：对话详情是绕过 MainShell 的 Scaffold
+    // 直接铺满的内容，挂在下层的 Snackbar 盖不到它。
+    val snackbarHostState = remember { SnackbarHostState() }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
+            when {
+                // 身份还没读回来：既不是"没注册"也不该画任何一屏，留一块不动的底
+                !identityReady -> LoadingState(Modifier.background(MaterialTheme.colorScheme.background))
+                live == null -> EnrollScreen(app, onDone = { refresh++ })
+                !guided -> {
+                    // §7.2 D18 首启必经：没看过保活引导就拦一次，看完/跳过即放行
+                    KeepAliveGuideScreen(onDone = { app.finishKeepAliveGuide() })
+                }
+                else -> MainShell(live, deepLink, onLogout = {
+                    // 先卸载旧界面并取消 ViewModel 任务，再清库，避免旧身份的请求写回新会话。
+                    identityReady = false
+                    viewModelStore.clear()
+                    scope.launch {
+                        PushService.stop(app)
+                        SyncWorker.cancel(app)
+                        withContext(Dispatchers.IO) { app.db.clearAllTables() }
+                        app.identity.clear()
+                        // 清完当场回到未注册：中间这段不能再画一次旧身份的主界面
+                        identity = null
+                        app.connection.value = SyncEngine.State.Idle
+                    }.invokeOnCompletion { refresh++ }
+                })
+            }
         }
-        else -> MainShell(live, deepLink, onLogout = {
-            // 先卸载旧界面并取消 ViewModel 任务，再清库，避免旧身份的请求写回新会话。
-            identityReady = false
-            viewModelStore.clear()
-            scope.launch {
-                PushService.stop(app)
-                SyncWorker.cancel(app)
-                withContext(Dispatchers.IO) { app.db.clearAllTables() }
-                app.identity.clear()
-                // 清完当场回到未注册：中间这段不能再画一次旧身份的主界面
-                identity = null
-                app.connection.value = SyncEngine.State.Idle
-            }.invokeOnCompletion { refresh++ }
-        })
+        SnackbarHost(snackbarHostState, modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp))
     }
     // 发现新版的确认框挂在根节点：冷启动静默查到的、还是"关于"里点出来的，都走这同一只，
     // 下载这一步永远要用户在框里点一次才发生。AlertDialog 自成一层，放最后不影响下面的布局。

@@ -45,10 +45,12 @@
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { safeInternalPath } from '@/utils/redirect'
 import { ElMessage } from 'element-plus'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
@@ -80,7 +82,8 @@ async function handleLogin() {
     if (response.ok && data.token) {
       authStore.setToken(data.token)
       ElMessage.success('登录成功')
-      router.push('/dashboard')
+      // replace 而不是 push：登录页不该留在后退历史里
+      router.replace(safeInternalPath(route.query.redirect))
     } else {
       error.value = data.hint || '密钥错误'
     }

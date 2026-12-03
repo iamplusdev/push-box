@@ -685,10 +685,16 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
         }
     }
 
+    // 保存的协程作用域留在这一层：动作面板一关就销毁，提示与「查看」会跟着被取消
+    val saveImage = rememberMediaSaver()
     val target = selected
     if (target != null) {
         MessageActionSheet(target, onDismiss = { selected = null },
-            onDelete = { vm.delete(target) })
+            onDelete = { vm.delete(target) },
+            onSaveImage = { msgId, idx ->
+                selected = null
+                saveImage(msgId, idx)
+            })
     }
 }
 
@@ -706,12 +712,12 @@ private val CONTENT_MAX_WIDTH = 680.dp
 
 /** 长按气泡的操作面板：复制 / 删除（§7.3 长按气泡动作）。 */
 @Composable
-internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete: () -> Unit) {
+internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete: () -> Unit,
+    onSaveImage: (String, Int) -> Unit) {
     val copy = rememberCopyAction(messageText(row))
     var confirmDelete by remember { mutableStateOf(false) }
     var showJson by remember { mutableStateOf(false) }
     // §7.4 D17：长按气泡补"保存图片 / 查看原始 JSON"
-    val saveImage = rememberMediaSaver()
     if (confirmDelete) {
         DangerConfirmDialog(
             title = stringResource(R.string.delete_dialog_title),
@@ -745,7 +751,7 @@ internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete
                 if (row.mediaCount > 0) {
                     MenuOption(
                         label = stringResource(R.string.message_action_save_image),
-                        onClick = { saveImage(row.msgId, 0) })
+                        onClick = { onSaveImage(row.msgId, 0) })
                 }
                 MenuOption(
                     label = stringResource(R.string.message_action_raw_json),

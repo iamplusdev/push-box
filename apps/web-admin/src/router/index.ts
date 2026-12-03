@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { safeInternalPath } from '@/utils/redirect'
 import Layout from '@/components/Layout.vue'
 
 const router = createRouter({
@@ -54,10 +55,11 @@ const router = createRouter({
 router.beforeEach((to) => {
   const authStore = useAuthStore()
   if (to.meta.requiresAuth && !authStore.isLoggedIn) {
-    return '/login'
+    // 带上原地址：登录后回到被拦下的那一页，而不是一律回概览
+    return { path: '/login', query: { redirect: to.fullPath } }
   }
   if (to.path === '/login' && authStore.isLoggedIn) {
-    return '/dashboard'
+    return safeInternalPath(to.query.redirect)
   }
 })
 

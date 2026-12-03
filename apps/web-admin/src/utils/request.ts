@@ -1,5 +1,7 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import router from '@/router'
+import { useAuthStore } from '@/stores/auth'
 
 const service = axios.create({
   baseURL: '/api/v1',
@@ -40,10 +42,14 @@ service.interceptors.response.use(
         : (data?.error || error.message || '请求失败'))
     ElMessage.error(message)
     
-    // 401 未授权，跳转登录
+    // 401 未授权：清掉登录态并带着当前地址回登录页，登录成功后能回到被打断的那一页。
+    // 走 router 而不是整页刷新：store 里的 token 也要一并清掉，否则路由守卫仍认为已登录。
     if (error.response?.status === 401) {
-      localStorage.removeItem('admin_token')
-      window.location.href = '/login'
+      useAuthStore().logout()
+      const current = router.currentRoute.value
+      if (current.path !== '/login') {
+        router.replace({ path: '/login', query: { redirect: current.fullPath } })
+      }
     }
     
     return Promise.reject(error)
