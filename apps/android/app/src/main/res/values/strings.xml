@@ -34,13 +34,10 @@
     <string name="copy">复制</string>
     <string name="copied">已复制到剪贴板</string>
 
-    <!-- 服务器历史（§11.1：换网络就换地址，记住最近的省得重打） -->
-    <string name="server_history_title">最近使用</string>
-
     <!-- 首启（§7.5） -->
     <string name="enroll_title">连接你的 PushBox</string>
+    <string name="enroll_intro">密钥在本机生成，私钥不会离开这台手机；服务器只知道它的公钥。</string>
     <string name="enroll_server">服务器地址</string>
-    <string name="enroll_server_hint">自建服务端地址，如 https://push.example.com 或 http://192.168.1.10:8080</string>
     <string name="enroll_server_required">请先填写服务器地址</string>
     <string name="enroll_server_invalid">地址要带 http:// 或 https:// 前缀，中间不要有空格</string>
     <string name="enroll_use_https">使用 HTTPS（SSL/TLS）</string>
@@ -50,9 +47,16 @@
     <string name="enroll_server_port_hint">默认 7404，留空使用默认端口</string>
     <string name="enroll_generated_url">将连接到：%s</string>
     <string name="enroll_device_name">设备名称</string>
-    <string name="enroll_recovery_code">恢复码（可选）</string>
-    <string name="enroll_create">创建我的空间</string>
-    <string name="enroll_join">我有恢复码</string>
+    <string name="enroll_recovery_code">恢复码</string>
+    <string name="enroll_recovery_required">请先填写恢复码，或点「扫码填入」</string>
+    <string name="enroll_create">创建新的个人空间</string>
+    <string name="enroll_join">我有恢复码，加入已有空间</string>
+    <string name="enroll_choice_hint">已经有空间（比如电脑上建好的）就选第二项；新建会拿到一串恢复码，换机全靠它。</string>
+    <string name="enroll_advanced">高级：服务器地址</string>
+    <string name="enroll_advanced_hint">用的是自建服务器才需要改这里；默认端口 7404。</string>
+    <string name="enroll_submit_create">创建</string>
+    <string name="enroll_submit_join">加入</string>
+    <string name="enroll_back">返回</string>
     <string name="enroll_working">正在注册…</string>
     <string name="recovery_code_title">这是你的恢复码</string>
     <string name="recovery_code_body">它是找回全部历史与设备的唯一凭据，泄露等于任何人可读你的消息。抄下来再离开这一页。</string>
@@ -76,8 +80,14 @@
     <string name="channel_secret_missing">本机没有这份密钥：服务端只存哈希，明文只在创建/重置那一次出现。要可用密钥只能「重置密钥」，旧密钥即刻作废。</string>
     <string name="channel_flag_muted">静默</string>
     <string name="channel_loading">加载频道中…</string>
-    <string name="channel_none_title">还没有频道</string>
-    <string name="channel_none_hint">点顶栏「+」新建，或用频道号 + 密钥加入</string>
+    <string name="channel_none_title">空间已就绪</string>
+    <string name="channel_none_hint">先建一个频道，或用频道号 + 密钥加入已有频道。</string>
+    <string name="space_card_title">当前空间</string>
+    <string name="space_id_label">空间号</string>
+    <string name="space_devices">本空间共 %1$d 台设备</string>
+    <string name="space_devices_loading">设备数读取中…</string>
+    <string name="space_devices_unknown">设备数暂不可用</string>
+    <string name="space_recovery_join_hint">这台设备是加入进来的，恢复码不在这里保存；需要时去创建空间的那台设备查看。</string>
     <string name="channel_unnamed">未命名频道</string>
     <string name="channel_rotate">重置密钥</string>
     <string name="channel_rotate_title">重置此频道的密钥？</string>
@@ -208,9 +218,7 @@
     <string name="recovery_qr_title">恢复码二维码</string>
     <string name="recovery_qr_hint">在新设备的"我有恢复码"页扫这枚码即可加入同一空间。</string>
     <string name="recovery_qr_failed">无法生成二维码，请改用文本复制。</string>
-    <string name="enroll_have_code_title">加入已有空间</string>
-    <string name="enroll_have_code_desc">已经在别的设备上建过空间？填那台设备上展示的恢复码，把这一台加进同一个空间。</string>
-    <string name="enroll_have_code_close">不填恢复码</string>
+    <string name="enroll_join_hint">已经在别的设备上建过空间？填那台设备上展示的恢复码，把这一台加进同一个空间。加入之后这里不会再次显示它。</string>
     <string name="enroll_scan">扫码填入</string>
     <string name="enroll_scan_prompt">对准另一台设备上的恢复码二维码</string>
     <string name="reveal">显示</string>

@@ -92,6 +92,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -158,6 +159,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -187,7 +190,7 @@ import kotlinx.coroutines.Job
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.R
 
-/** §7.5 首启：填服务器地址 → 本地生成两把密钥 → register 或 join → 恢复码要用户确认抄下。 */
+/** §7.5 首启：先选创建/加入（与 PC 首启同一次序），再填设备名；服务器地址收进"高级"。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun EnrollScreen(app: App, onDone: () -> Unit) {
@@ -197,7 +200,8 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
     val useHttps by vm.useHttps.collectAsState()
     val deviceName by vm.deviceName.collectAsState()
     val recoveryCode by vm.recoveryCode.collectAsState()
-    val showRecovery by vm.showRecovery.collectAsState()
+    val intent by vm.intent.collectAsState()
+    val advancedOpen by vm.advancedOpen.collectAsState()
     val history by vm.history.collectAsState()
     val busy by vm.busy.collectAsState()
     val error by vm.error.collectAsState()
@@ -206,11 +210,25 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
     val scanPrompt = stringResource(R.string.enroll_scan_prompt)
     val serverRequired = stringResource(R.string.enroll_server_required)
     val serverInvalid = stringResource(R.string.enroll_server_invalid)
+    val recoveryRequired = stringResource(R.string.enroll_recovery_required)
     // §7.5 添加设备：扫另一台设备"我的"里展示的恢复码二维码，自动填入。首启无 App 锁，
     // 相机页返回不会触发 relock 拆组合，故这里用组合级 launcher 是安全的。
     val scanLauncher = rememberLauncherForActivityResult(
         com.journeyapps.barcodescanner.ScanContract()) { result ->
         vm.onScanResult(result?.contents)
+    }
+    // 表单里按返回回到选择屏，而不是直接退出应用
+    BackHandler(enabled = intent != null) { vm.backToChoice() }
+
+    // 地址没填就提交：把"高级"摊开并把焦点送进主机输入框，用户才知道该改哪儿
+    val hostFocus = remember { FocusRequester() }
+    var focusRequest by remember { mutableIntStateOf(0) }
+    LaunchedEffect(focusRequest, advancedOpen) {
+        if (focusRequest > 0 && advancedOpen) {
+            hostFocus.requestFocus()
+            // 一次性：之后用户自己收起/展开"高级"不该再把焦点抢回主机框
+            focusRequest = 0
+        }
     }
 
     Scaffold(topBar = {
@@ -220,112 +238,156 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface)
         })
     }) { inset ->
+        val scroll = rememberScrollState()
+        // 恢复码卡片追加在表单末尾：建好后直接把页面送到它那儿，别让用户以为提交没反应
+        LaunchedEffect(issuedCode) {
+            if (issuedCode != null) {
+                withFrameNanos { }
+                scroll.animateScrollTo(scroll.maxValue)
+            }
+        }
         Column(
             // imePadding 在 verticalScroll 之前：键盘弹起时滚动区跟着缩，输入框不会被键盘盖住
             Modifier.fillMaxSize().padding(inset).imePadding()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SettingsSection(stringResource(R.string.enroll_server)) {
-                // HTTPS 开关：拨一下就立刻反映到下面那条 URL 上（PC 的接入框同一口径）
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.enroll_use_https),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f))
-                    Switch(checked = useHttps, onCheckedChange = { vm.useHttps.value = it })
-                }
-                OutlinedTextField(
-                    value = serverHost, onValueChange = { vm.serverHost.value = it },
-                    label = { Text(stringResource(R.string.enroll_server_host)) },
-                    supportingText = { Text(stringResource(R.string.enroll_server_host_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                    modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(
-                    value = serverPort, onValueChange = { vm.serverPort.value = it },
-                    label = { Text(stringResource(R.string.enroll_server_port)) },
-                    supportingText = { Text(stringResource(R.string.enroll_server_port_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(), singleLine = true)
-                if (baseUrl.isNotEmpty()) {
-                    Text(stringResource(R.string.enroll_generated_url, baseUrl),
+            when (val target = intent) {
+                null -> {
+                    Text(stringResource(R.string.enroll_intro),
                         style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.primary)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Button(onClick = { vm.choose(EnrollIntent.CREATE) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(stringResource(R.string.enroll_create))
+                    }
+                    OutlinedButton(onClick = { vm.choose(EnrollIntent.JOIN) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                        Text(stringResource(R.string.enroll_join))
+                    }
+                    Text(stringResource(R.string.enroll_choice_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-            }
+                else -> {
+                    Text(stringResource(
+                        if (target == EnrollIntent.CREATE) R.string.enroll_create
+                        else R.string.enroll_join),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface)
 
-            if (history.isNotEmpty()) {
-                SettingsSection(stringResource(R.string.server_history_title)) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        history.forEach { url ->
-                            OutlinedButton(enabled = !busy, onClick = { vm.applyUrl(url) }) {
-                                Text(url, maxLines = 1)
+                    SettingsSection(stringResource(R.string.enroll_device_name)) {
+                        OutlinedTextField(
+                            value = deviceName, onValueChange = { vm.deviceName.value = it },
+                            label = { Text(stringResource(R.string.enroll_device_name)) },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    }
+
+                    if (target == EnrollIntent.JOIN) {
+                        SettingsSection(stringResource(R.string.enroll_recovery_code)) {
+                            OutlinedTextField(
+                                value = recoveryCode, onValueChange = { vm.recoveryCode.value = it },
+                                label = { Text(stringResource(R.string.enroll_recovery_code)) },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            // 扫码填入恢复码：手输 base64 易错，扫一下即可
+                            TextButton(onClick = {
+                                scanLauncher.launch(
+                                    com.journeyapps.barcodescanner.ScanOptions()
+                                        .setDesiredBarcodeFormats(
+                                            com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+                                        .setPrompt(scanPrompt)
+                                        .setBeepEnabled(false)
+                                        .setOrientationLocked(false))
+                            }) { Text(stringResource(R.string.enroll_scan)) }
+                            Text(stringResource(R.string.enroll_join_hint),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+
+                    OutlinedButton(
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { vm.advancedOpen.value = !advancedOpen }) {
+                        Text(stringResource(R.string.enroll_advanced))
+                    }
+                    Text(stringResource(R.string.enroll_advanced_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    if (advancedOpen) {
+                        SettingsSection(stringResource(R.string.enroll_server)) {
+                            // HTTPS 开关：拨一下就立刻反映到下面那条 URL 上（PC 的接入框同一口径）
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.enroll_use_https),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f))
+                                Switch(checked = useHttps,
+                                    onCheckedChange = { vm.useHttps.value = it })
+                            }
+                            OutlinedTextField(
+                                value = serverHost, onValueChange = { vm.serverHost.value = it },
+                                label = { Text(stringResource(R.string.enroll_server_host)) },
+                                supportingText = { Text(stringResource(R.string.enroll_server_host_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                modifier = Modifier.fillMaxWidth().focusRequester(hostFocus),
+                                singleLine = true)
+                            OutlinedTextField(
+                                value = serverPort, onValueChange = { vm.serverPort.value = it },
+                                label = { Text(stringResource(R.string.enroll_server_port)) },
+                                supportingText = { Text(stringResource(R.string.enroll_server_port_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                            if (baseUrl.isNotEmpty()) {
+                                Text(stringResource(R.string.enroll_generated_url, baseUrl),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (history.isNotEmpty()) {
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    history.forEach { url ->
+                                        OutlinedButton(enabled = !busy,
+                                            onClick = { vm.applyUrl(url) }) {
+                                            Text(url, maxLines = 1)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
 
-            SettingsSection(stringResource(R.string.enroll_device_name)) {
-                OutlinedTextField(
-                    value = deviceName, onValueChange = { vm.deviceName.value = it },
-                    label = { Text(stringResource(R.string.enroll_device_name)) },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true)
-            }
-
-            // 恢复码这条路不是每个人都要走：默认收成一句说明，点开才给输入框与扫码入口，
-            // 否则首启这一屏要同时摆着"创建"和"加入"两套字段
-            SettingsSection(stringResource(R.string.enroll_have_code_title)) {
-                if (showRecovery) {
-                    OutlinedTextField(
-                        value = recoveryCode, onValueChange = { vm.recoveryCode.value = it },
-                        label = { Text(stringResource(R.string.enroll_recovery_code)) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        // 扫码填入恢复码：手输 base64 易错，扫一下即可
-                        TextButton(onClick = {
-                            scanLauncher.launch(
-                                com.journeyapps.barcodescanner.ScanOptions()
-                                    .setDesiredBarcodeFormats(
-                                        com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
-                                    .setPrompt(scanPrompt)
-                                    .setBeepEnabled(false)
-                                    .setOrientationLocked(false))
-                        }) { Text(stringResource(R.string.enroll_scan)) }
-                        TextButton(enabled = !busy, onClick = { vm.closeRecovery() }) {
-                            Text(stringResource(R.string.enroll_have_code_close))
+                    error?.let { EnrollErrorCard(it) }
+                    if (busy) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Text(stringResource(R.string.enroll_working),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                } else {
-                    Text(stringResource(R.string.enroll_have_code_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedButton(enabled = !busy, onClick = { vm.openRecovery() }) {
-                        Text(stringResource(R.string.enroll_join))
+
+                    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        vm.submit(serverRequired, serverInvalid, recoveryRequired,
+                            onNeedServer = {
+                                vm.advancedOpen.value = true
+                                focusRequest++
+                            },
+                            onDone = onDone)
+                    }) {
+                        Text(stringResource(
+                            if (target == EnrollIntent.CREATE) R.string.enroll_submit_create
+                            else R.string.enroll_submit_join))
+                    }
+                    TextButton(enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                        onClick = { vm.backToChoice() }) {
+                        Text(stringResource(R.string.enroll_back))
                     }
                 }
-            }
-
-            error?.let { EnrollErrorCard(it) }
-            if (busy) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Text(stringResource(R.string.enroll_working),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-
-            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
-                vm.submit(serverRequired, serverInvalid, onDone)
-            }) {
-                Text(stringResource(
-                    if (showRecovery) R.string.enroll_join else R.string.enroll_create))
             }
             issuedCode?.let { code ->
                 RecoveryCodeCard(code = code, onConfirm = onDone)

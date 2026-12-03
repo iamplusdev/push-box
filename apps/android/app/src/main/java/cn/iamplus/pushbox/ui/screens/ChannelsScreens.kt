@@ -186,6 +186,9 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
     val error by vm.error.collectAsState()
     val joinDone by vm.joinDone.collectAsState()
     val leaveDone by vm.leaveDone.collectAsState()
+    val deviceCount by vm.deviceCount.collectAsState()
+    val deviceCountFailed by vm.deviceCountFailed.collectAsState()
+    var revealCode by remember { mutableStateOf(false) }
     // 本机记过的明文密钥（创建/重置/接入那三个时刻留下的）。服务端只存哈希，
     // 所以"复制密钥"能给的只有这一份；没记过的频道在弹窗里直接说明原因。
     val secrets by app.channelSecrets.collectAsState()
@@ -218,6 +221,30 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         issued?.let { IssuedChannelCard(identity, it) }
+
+        // 频道都挂在空间下面：先把"这是哪个空间、几台设备、恢复码在哪"摆出来，
+        // 新建/加入频道就不会再问"我要建给谁"
+        SettingsSection(stringResource(R.string.space_card_title)) {
+            CopyableField(stringResource(R.string.space_id_label), identity.groupId)
+            val count = deviceCount
+            Text(
+                when {
+                    count != null -> stringResource(R.string.space_devices, count)
+                    deviceCountFailed -> stringResource(R.string.space_devices_unknown)
+                    else -> stringResource(R.string.space_devices_loading)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider(thickness = 0.5.dp, color = LocalPushBoxColors.current.divider)
+            if (identity.recoveryCode != null) {
+                RecoveryCodeRow(identity.recoveryCode, revealed = revealCode,
+                    onToggle = { revealCode = !revealCode })
+            } else {
+                Text(stringResource(R.string.space_recovery_join_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
 
         // 我的频道是这一页的主体：列表第一屏，刷新挂在组标题右侧，跟列表待在一起
         SettingsSection(stringResource(R.string.channel_list_title),

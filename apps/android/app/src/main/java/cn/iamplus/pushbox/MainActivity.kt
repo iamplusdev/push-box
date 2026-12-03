@@ -487,16 +487,17 @@ private fun PushBoxRoot(deepLink: kotlinx.coroutines.flow.MutableStateFlow<Pair<
         } ?: false
         askRecovery = !granted && !rationale
     }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+    val live = identity
+    // 冷启第一屏是注册页（或引导页），这时候弹系统权限框只会挡住用户要办的事。
+    // 等身份就绪、真正开始收消息了，再问这一句才有意义。
+    LaunchedEffect(live) {
+        if (live != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-
-    val live = identity
     val polling by app.pollingMode.collectAsState()
     // 注册完成后由这里把常驻服务拉起来：服务内部会再读一次身份，所以只需触发一次。
     // §7.2 极致省电轮询模式：开着就不拉 FGS，改由 SyncWorker 周期补拉兜底。

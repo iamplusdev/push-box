@@ -62,6 +62,12 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
     val channels = _channels.asStateFlow()
     val subscribedOnly = MutableStateFlow(false)
 
+    // 空间卡上的设备数：null＝还没拿到（加载中或失败），不拿 0 冒充
+    private val _deviceCount = MutableStateFlow<Int?>(null)
+    val deviceCount = _deviceCount.asStateFlow()
+    private val _deviceCountFailed = MutableStateFlow(false)
+    val deviceCountFailed = _deviceCountFailed.asStateFlow()
+
     private val _issued = MutableStateFlow<PushBoxApi.Channel?>(null)
     val issued = _issued.asStateFlow()
     private val _busy = MutableStateFlow(false)
@@ -86,6 +92,17 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
 
     fun reload(identity: Identity) {
         viewModelScope.launch { refresh(identity) }
+        viewModelScope.launch { loadDeviceCount(identity) }
+    }
+
+    /** 设备数只随设备进出空间变化，跟着页面进入拉一次就够，不必挂到每次频道动作后面。 */
+    private suspend fun loadDeviceCount(identity: Identity) {
+        request { PushBoxApi(identity.baseUrl, app.http).listDevices(identity) }
+            .onSuccess {
+                _deviceCount.value = it.size
+                _deviceCountFailed.value = false
+            }
+            .onFailure { _deviceCountFailed.value = true }
     }
 
     /** 错误行里的重试：先把旧的失败提示收掉，回到"加载中"，别让一句话挂在屏上等下一次失败。 */

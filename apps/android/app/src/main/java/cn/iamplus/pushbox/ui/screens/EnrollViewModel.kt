@@ -39,6 +39,9 @@ internal fun parseServerUrl(url: String): ServerParts {
     )
 }
 
+/** 首启先选走哪条路（与 PC 首启同一个次序），选完才给表单。 */
+internal enum class EnrollIntent { CREATE, JOIN }
+
 // 普通 ViewModel 只保留配置变更期间的状态，不保证进程死亡后的表单恢复。
 internal class EnrollViewModel(private val app: App) : ViewModel() {
 
@@ -47,7 +50,8 @@ internal class EnrollViewModel(private val app: App) : ViewModel() {
     val useHttps = MutableStateFlow(false)
     val deviceName = MutableStateFlow(Build.MODEL ?: "Android")
     val recoveryCode = MutableStateFlow("")
-    val showRecovery = MutableStateFlow(false)
+    val intent = MutableStateFlow<EnrollIntent?>(null)
+    val advancedOpen = MutableStateFlow(false)
 
     val history = MutableStateFlow<List<String>>(emptyList())
     val busy = MutableStateFlow(false)
@@ -77,24 +81,45 @@ internal class EnrollViewModel(private val app: App) : ViewModel() {
         if (!text.isNullOrBlank()) recoveryCode.value = text.trim()
     }
 
-    fun openRecovery() {
-        showRecovery.value = true
+    fun choose(target: EnrollIntent) {
+        intent.value = target
+        error.value = null
+        // 重新选路就当重新开始："高级"回到收起状态，填过的地址值仍在，真要改再展开
+        advancedOpen.value = false
+        if (target == EnrollIntent.CREATE) recoveryCode.value = ""
     }
 
-    fun closeRecovery() {
-        showRecovery.value = false
-        recoveryCode.value = ""
+    /** 回选择屏：表单内容留着，返回再进来不用重填。 */
+    fun backToChoice() {
+        intent.value = null
+        error.value = null
+        advancedOpen.value = false
     }
 
-    /** 校验文案由 UI 层取（stringResource），这里只接结果；onDone 是导航回调，点提交那一刻传入。 */
-    fun submit(serverRequired: String, serverInvalid: String, onDone: () -> Unit) {
+    /** 校验文案由 UI 层取（stringResource），这里只接结果；onDone 是导航回调，点提交那一刻传入。
+     *  服务器地址在折叠区里，提交时才发现没填/填错的话要先把它摊开，否则用户看不到自己该改哪儿。 */
+    fun submit(
+        serverRequired: String,
+        serverInvalid: String,
+        recoveryRequired: String,
+        onNeedServer: () -> Unit,
+        onDone: () -> Unit,
+    ) {
+        val target = intent.value ?: return
         val url = baseUrl.value.trim().trimEnd('/')
         if (url.isEmpty()) {
             error.value = serverRequired
+            onNeedServer()
             return
         }
         if (!SERVER_URL.matches(url)) {
             error.value = serverInvalid
+            onNeedServer()
+            return
+        }
+        val code = recoveryCode.value.trim().ifEmpty { null }
+        if (target == EnrollIntent.JOIN && code == null) {
+            error.value = recoveryRequired
             return
         }
         viewModelScope.launch {
@@ -102,11 +127,11 @@ internal class EnrollViewModel(private val app: App) : ViewModel() {
             error.value = null
             val outcome = runCatching {
                 enroll(app, url, deviceName.value.trim(),
-                    recoveryCode.value.trim().ifEmpty { null })
+                    if (target == EnrollIntent.JOIN) code else null)
             }
             busy.value = false
             outcome.fold(
-                onSuccess = { code -> if (code == null) onDone() else issuedCode.value = code },
+                onSuccess = { issued -> if (issued == null) onDone() else issuedCode.value = issued },
                 onFailure = { error.value = it.message ?: it::class.java.simpleName })
         }
     }
