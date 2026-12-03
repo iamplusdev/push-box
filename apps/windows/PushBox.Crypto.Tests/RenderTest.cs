@@ -1103,7 +1103,7 @@ public class AvatarTest
             }
             finally
             {
-                File.Delete(file);
+                DeleteTempFile(file);
             }
         });
     }
@@ -1157,7 +1157,7 @@ public class AvatarTest
             }
             finally
             {
-                File.Delete(file);
+                DeleteTempFile(file);
             }
         });
     }
@@ -1193,9 +1193,33 @@ public class AvatarTest
             }
             finally
             {
-                File.Delete(file);
+                DeleteTempFile(file);
             }
         });
+    }
+
+    /// <summary>
+    /// 临时头像文件的收尾：解码还在线程池里跑、或者 CI 上的查毒还在扫这个新文件时，句柄没放，
+    /// 立刻删会抛 sharing violation。用例不等解码落地，所以给它一小会儿再删。
+    /// </summary>
+    private static void DeleteTempFile(string path)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Delete(path);
+                return;
+            }
+            catch (IOException) when (attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 20)
+            {
+                Thread.Sleep(50);
+            }
+        }
     }
 
     /// <summary>一张能解开的 PNG：走本地头像那条路要真的解出像素，落到占位分支就不算数了。</summary>
