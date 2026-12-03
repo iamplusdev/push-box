@@ -61,14 +61,14 @@
     <string name="channel_add_title">添加频道</string>
     <string name="channel_working">处理中…</string>
     <string name="channel_name">频道名称</string>
-    <string name="channel_created">接入信息（密钥只显示这一次）</string>
+    <string name="channel_created">频道信息（密钥只显示这一次）</string>
     <string name="channel_curl_hint">把下面这行填进第三方软件即可推送：</string>
     <string name="channel_list_title">我的频道</string>
     <string name="channels_refresh">刷新</string>
     <string name="channel_actions">频道操作</string>
     <string name="channel_copy_no">复制频道号</string>
     <!-- ⋮ 弹窗：四段分组标题 + 密钥那一段的两种状态。复制只上剪贴板、不把明文显示在屏上 -->
-    <string name="channel_grp_access">接入与命名</string>
+    <string name="channel_grp_access">频道信息</string>
     <string name="channel_grp_secret">密钥</string>
     <string name="channel_grp_govern">治理</string>
     <string name="channel_grp_danger">改号与清理</string>
@@ -93,11 +93,11 @@
     <string name="channel_rename_hint">频道名称</string>
     <string name="channel_clear">清空</string>
     <string name="channel_clear_title">清空此频道？</string>
-    <string name="channel_clear_desc">删除该频道下的全部历史消息与图片（各端同步移除），频道本身与接入地址保留。此操作不可撤销。</string>
+    <string name="channel_clear_desc">删除该频道下的全部历史消息与图片（各端同步移除），频道本身与投递地址保留。此操作不可撤销。</string>
     <string name="channel_rotate_working">重置中…</string>
     <string name="field_channel_no">频道号</string>
     <string name="field_channel_secret">频道密钥</string>
-    <string name="field_curl">接入命令</string>
+    <string name="field_curl">投递命令</string>
     <string name="secret_once_hint">密钥只显示这一次，请立即复制保存。</string>
     <string name="channel_name_optional">频道名称（留空则用设备名）</string>
 
@@ -384,24 +384,24 @@
     <string name="channel_senders_hint">sender_id</string>
     <string name="channel_senders_enabled">已允许</string>
     <string name="channel_senders_disabled">已停用</string>
-    <!-- §5.2 频道接入（订阅）：频道号 + 密钥把这台设备登记到频道的接收集 -->
+    <!-- §5.2 频道加入（订阅）：频道号 + 密钥把这台设备登记到频道的接收集 -->
     <string name="channel_join_title">加入频道</string>
     <string name="channel_join_desc">填别人给你的频道号与密钥即可接收该频道的消息。密钥只用来确认号码写对了，它不是读取凭据；跨 Space 的频道号服务端一律回 404。</string>
     <string name="channel_join_no_hint">频道号（8 位数字）</string>
     <string name="channel_join_secret_hint">频道密钥（32 位）</string>
     <string name="secret_show">显示密钥</string>
     <string name="secret_hide">隐藏密钥</string>
-    <string name="channel_join_working">接入中…</string>
-    <string name="channel_join_done">已接入，稍后该频道的消息会出现在会话列表</string>
+    <string name="channel_join_working">加入中…</string>
+    <string name="channel_join_done">已加入，稍后该频道的消息会出现在会话列表</string>
     <string name="channel_join_needs_both">频道号和密钥都要填</string>
-    <string name="channel_subscribed">已接入</string>
-    <string name="channel_not_subscribed">未接入</string>
-    <string name="channel_subscribe">接入</string>
-    <string name="channel_unsubscribe">取消接入</string>
-    <string name="channel_unsubscribe_done">已取消接入</string>
-    <string name="channel_filter_only">只接收已接入的频道</string>
-    <string name="channel_filter_only_desc">开启后这台设备只收已接入频道的消息，其余频道仍在服务器上好着，只是这台不弹。关掉即恢复全收，接入关系不会丢。</string>
-    <string name="channel_filter_only_empty">已开启「只接收已接入的频道」，但一台都没接入——这台设备现在收不到任何消息。</string>
+    <string name="channel_subscribed">已加入</string>
+    <string name="channel_not_subscribed">未加入</string>
+    <string name="channel_subscribe">加入</string>
+    <string name="channel_unsubscribe">退出频道</string>
+    <string name="channel_unsubscribe_done">已退出频道</string>
+    <string name="channel_filter_only">只接收已加入的频道</string>
+    <string name="channel_filter_only_desc">开启后这台设备只收已加入频道的消息，其余频道仍在服务器上好着，只是这台不弹。关掉即恢复全收，加入关系不会丢。</string>
+    <string name="channel_filter_only_empty">已开启「只接收已加入的频道」，但一台都没加入——这台设备现在收不到任何消息。</string>
     <string name="channel_senders_toggle">停用/启用</string>
     <string name="recovery_code_rotate">轮换恢复码</string>
     <string name="recovery_code_rotate_title">轮换恢复码？</string>
