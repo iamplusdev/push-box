@@ -185,6 +185,7 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
     val busy by vm.busy.collectAsState()
     val error by vm.error.collectAsState()
     val joinDone by vm.joinDone.collectAsState()
+    val leaveDone by vm.leaveDone.collectAsState()
     // 本机记过的明文密钥（创建/重置/接入那三个时刻留下的）。服务端只存哈希，
     // 所以"复制密钥"能给的只有这一份；没记过的频道在弹窗里直接说明原因。
     val secrets by app.channelSecrets.collectAsState()
@@ -197,6 +198,9 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
     var capacityTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
     var sendersTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
     var resetNoTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
+    // 退出频道与重置密钥都会让在用的凭证/接收关系失效：先问一句再发请求
+    var unsubscribeTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
+    var rotateTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
     // §5.2 接入（订阅）：频道号+密钥登记这台设备；过滤模式是设备级开关，默认关
     var subscribeTarget by remember { mutableStateOf<PushBoxApi.ChannelInfo?>(null) }
     val needBoth = stringResource(R.string.channel_join_needs_both)
@@ -234,7 +238,7 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                     stringResource(R.string.channel_none_hint))
                 else -> list.forEachIndexed { index, ch ->
                     ChannelListRow(ch, busy = busy, secret = secrets[ch.channelNo],
-                        onRotate = { vm.rotate(identity, ch.channelNo) },
+                        onRotate = { rotateTarget = ch },
                         onArchive = { archiveTarget = ch },
                         onRename = { renameTarget = ch; vm.renameText.value = ch.name },
                         onClear = { clearTarget = ch },
@@ -243,7 +247,7 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
                         onSenders = { sendersTarget = ch },
                         onResetNo = { resetNoTarget = ch },
                         onSubscribe = { subscribeTarget = ch; vm.subscribeSecret.value = "" },
-                        onUnsubscribe = { vm.leave(identity, ch.channelNo) })
+                        onUnsubscribe = { unsubscribeTarget = ch })
                     if (index < list.lastIndex) {
                         HorizontalDivider(thickness = 0.5.dp,
                             color = LocalPushBoxColors.current.divider)
@@ -258,6 +262,8 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
         if (!addOpen) {
             if (busy) Text(stringResource(R.string.channel_working))
             if (joinDone) Text(doneTip, color = MaterialTheme.colorScheme.primary)
+            if (leaveDone) Text(stringResource(R.string.channel_unsubscribe_done),
+                color = MaterialTheme.colorScheme.primary)
         }
 
         SettingsSection(stringResource(R.string.channel_filter_only)) {
@@ -283,22 +289,15 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
         ChannelAddSheet(identity, vm, needBoth, doneTip, onClose = { onAddOpenChange(false) })
     }
     archiveTarget?.let { t ->
-        AlertDialog(
-            onDismissRequest = { archiveTarget = null },
-            title = { Text(stringResource(R.string.channel_archive_title)) },
-            text = { Text(stringResource(R.string.channel_archive_desc)) },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    archiveTarget = null
-                    vm.archive(identity, t.channelNo)
-                }, colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                )) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { archiveTarget = null }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.channel_archive_title),
+            body = stringResource(R.string.channel_archive_desc),
+            confirmLabel = stringResource(R.string.channel_archive),
+            enabled = !busy,
+            onDismiss = { archiveTarget = null },
+            onConfirm = {
+                archiveTarget = null
+                vm.archive(identity, t.channelNo)
             })
     }
     renameTarget?.let { t ->
@@ -325,22 +324,15 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
             })
     }
     clearTarget?.let { t ->
-        AlertDialog(
-            onDismissRequest = { clearTarget = null },
-            title = { Text(stringResource(R.string.channel_clear_title)) },
-            text = { Text(stringResource(R.string.channel_clear_desc)) },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    clearTarget = null
-                    vm.clear(identity, t.channelNo)
-                }, colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                )) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { clearTarget = null }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.channel_clear_title),
+            body = stringResource(R.string.channel_clear_desc),
+            confirmLabel = stringResource(R.string.channel_clear),
+            enabled = !busy,
+            onDismiss = { clearTarget = null },
+            onConfirm = {
+                clearTarget = null
+                vm.clear(identity, t.channelNo)
             })
     }
     governanceTarget?.let { t ->
@@ -357,20 +349,39 @@ internal fun ChannelsTab(identity: Identity, modifier: Modifier,
             onError = { vm.reportError(it) })
     }
     resetNoTarget?.let { t ->
-        AlertDialog(
-            onDismissRequest = { resetNoTarget = null },
-            title = { Text(stringResource(R.string.channel_reset_no_title)) },
-            text = { Text(stringResource(R.string.channel_reset_no_desc)) },
-            confirmButton = {
-                TextButton(enabled = !busy, onClick = {
-                    resetNoTarget = null
-                    vm.resetNo(identity, t.channelNo)
-                }) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { resetNoTarget = null }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.channel_reset_no_title),
+            body = stringResource(R.string.channel_reset_no_desc),
+            confirmLabel = stringResource(R.string.confirm_reset_no),
+            enabled = !busy,
+            onDismiss = { resetNoTarget = null },
+            onConfirm = {
+                resetNoTarget = null
+                vm.resetNo(identity, t.channelNo)
+            })
+    }
+    rotateTarget?.let { t ->
+        DangerConfirmDialog(
+            title = stringResource(R.string.channel_rotate_title),
+            body = stringResource(R.string.channel_rotate_desc),
+            confirmLabel = stringResource(R.string.confirm_rotate),
+            enabled = !busy,
+            onDismiss = { rotateTarget = null },
+            onConfirm = {
+                rotateTarget = null
+                vm.rotate(identity, t.channelNo)
+            })
+    }
+    unsubscribeTarget?.let { t ->
+        DangerConfirmDialog(
+            title = stringResource(R.string.channel_leave_title),
+            body = stringResource(R.string.channel_leave_desc),
+            confirmLabel = stringResource(R.string.confirm_leave),
+            enabled = !busy,
+            onDismiss = { unsubscribeTarget = null },
+            onConfirm = {
+                unsubscribeTarget = null
+                vm.leave(identity, t.channelNo)
             })
     }
     // 同一张列表里的频道只差密钥：号码已经在这行了，再让人抄一遍频道号只会多出一种打错的方式
@@ -849,8 +860,10 @@ internal fun ChannelActionsDialog(channel: PushBoxApi.ChannelInfo, secret: Strin
                     MenuOption(stringResource(R.string.channel_capacity), onClick = onCapacity)
                 }
                 DialogGroup(stringResource(R.string.channel_grp_danger)) {
-                    MenuOption(stringResource(R.string.channel_rotate), onClick = onRotate)
-                    MenuOption(stringResource(R.string.channel_reset_no), onClick = onResetNo)
+                    MenuOption(stringResource(R.string.channel_rotate),
+                        danger = true, onClick = onRotate)
+                    MenuOption(stringResource(R.string.channel_reset_no),
+                        danger = true, onClick = onResetNo)
                     MenuOption(stringResource(R.string.channel_clear),
                         danger = true, onClick = onClear)
                     MenuOption(stringResource(R.string.channel_archive),

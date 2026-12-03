@@ -70,6 +70,8 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
     val error = _error.asStateFlow()
     private val _joinDone = MutableStateFlow(false)
     val joinDone = _joinDone.asStateFlow()
+    private val _leaveDone = MutableStateFlow(false)
+    val leaveDone = _leaveDone.asStateFlow()
 
     /** 白名单编辑器仍自持列表，失败文案借用页面这一行。 */
     fun reportError(message: String) {
@@ -137,6 +139,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _busy.value = true
             _error.value = null
             _joinDone.value = false
+            _leaveDone.value = false
             request { PushBoxApi(identity.baseUrl, app.http).joinChannel(identity, no, plain) }
                 .onSuccess {
                     app.saveChannelSecret(no, plain)
@@ -160,6 +163,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _busy.value = true
             _error.value = null
             _joinDone.value = false
+            _leaveDone.value = false
             request {
                 PushBoxApi(identity.baseUrl, app.http).joinChannel(identity, channelNo, plain)
             }.onSuccess {
@@ -178,9 +182,11 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
+            _joinDone.value = false
+            _leaveDone.value = false
             request { PushBoxApi(identity.baseUrl, app.http).leaveChannel(identity, channelNo) }
                 .onSuccess {
-                    _joinDone.value = true
+                    _leaveDone.value = true
                     _busy.value = false
                     refresh(identity)
                 }

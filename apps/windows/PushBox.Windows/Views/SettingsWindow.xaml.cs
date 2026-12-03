@@ -295,9 +295,21 @@ public partial class SettingsWindow : Window
     private void OnLeaveChannel(object sender, RoutedEventArgs e)
     {
         if (ChannelList.SelectedItem is not ChannelRow row) return;
-        _ = Run(async () =>
+        _ = LeaveChannelFromUiAsync(row.ChannelNo);
+    }
+
+    /// <summary>退出频道那一问的正文：它是可恢复的，所以不写"不可撤销"，而说清楚怎么回来。</summary>
+    public const string LeaveDetail =
+        "这台电脑将不再接收该频道的新消息；本机已缓存的消息与频道记录保留。\n"
+        + "想恢复接收，重新输入频道号与密钥加入即可。";
+
+    /// <summary>与按钮走同一条路：先问、再发、再回显。用例只替换 <see cref="Confirm"/> 就能钉住取消分支。</summary>
+    public Task LeaveChannelFromUiAsync(string channelNo)
+    {
+        if (!Confirm("退出此频道？", LeaveDetail)) return Task.CompletedTask;
+        return Run(async () =>
         {
-            var done = await _model.LeaveChannelAsync(row.ChannelNo);
+            var done = await _model.LeaveChannelAsync(channelNo);
             ChannelNotice.Text = done.Ok ? done.Value! : done.Error;
             if (done.Ok) await RefreshChannelsAsync();
         });
@@ -716,7 +728,11 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private static bool Confirm(string question, string detail) =>
+    /// <summary>
+    /// 二次确认的落点。做成可替换的委托而不是直接调 <see cref="MessageBox"/>：
+    /// 用例要能钉住"取消的时候一个请求都不发"，而 MessageBox 会把测试线程挂在等人点上。
+    /// </summary>
+    public Func<string, string, bool> Confirm { get; set; } = (question, detail) =>
         MessageBox.Show(question + "\n\n" + detail, "PushBox 设置", MessageBoxButton.YesNo,
             MessageBoxImage.Warning) == MessageBoxResult.Yes;
 

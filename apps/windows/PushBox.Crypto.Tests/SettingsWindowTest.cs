@@ -385,6 +385,49 @@ public sealed class SettingsWindowTest : IDisposable
         Assert.Equal("RC-AAAA-BBBB", SettingsModel.RecoveryText("RC-AAAA-BBBB"));
     }
 
+    // ---- 退出频道的二次确认 -------------------------------------------------------------------------
+
+    [Fact]
+    public void LeavingAChannelAsksFirstAndCancelSendsNothing()
+    {
+        Sta.Run(() =>
+        {
+            var handler = SettingsHandler();
+            var window = WindowWith(handler);
+            string? asked = null;
+            string? detail = null;
+            window.Confirm = (question, body) => { asked = question; detail = body; return false; };
+
+            var leaving = window.LeaveChannelFromUiAsync(Channel);
+
+            Assert.True(leaving.IsCompleted);
+            Assert.Equal("退出此频道？", asked);
+            Assert.Contains("重新输入频道号与密钥", detail);
+            // 退出频道可以再接回来：正文要讲怎么回来，而不是假装它不可撤销
+            Assert.DoesNotContain("不可撤销", detail);
+            Assert.Empty(handler.Requests.Where(IsLeave));
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void ConfirmedLeaveSendsExactlyOneRequestAndReportsIt()
+    {
+        Sta.Run(() =>
+        {
+            var handler = SettingsHandler();
+            var window = WindowWith(handler);
+            window.Confirm = (_, _) => true;
+
+            _ = window.LeaveChannelFromUiAsync(Channel);
+            Sta.PumpUntil(() => window.ProbeNotice == "已退出频道");
+
+            Assert.Equal("已退出频道", window.ProbeNotice);
+            Assert.Single(handler.Requests.Where(IsLeave));
+            window.Close();
+        });
+    }
+
     // ---- 窗口本身 -----------------------------------------------------------------------------------
 
     [Fact]
@@ -432,6 +475,21 @@ public sealed class SettingsWindowTest : IDisposable
     /// <summary>一条永远连不上的服务端：这一页所有"网络没成"的分支都要能在没有 8081 的机器上被走到。</summary>
     private SettingsModel Offline() => new(new DeviceClient(
         new HttpClient(new ThrowingHandler(new HttpRequestException("不该发请求")))), _identities);
+
+    private SettingsWindow WindowWith(FakeHandler handler) => new(
+        new SettingsModel(new DeviceClient(new HttpClient(handler)), _identities),
+        ClientSettings.Defaults, _ => { });
+
+    /// <summary>频道列表、白名单、设备与退出各回各的：窗口一开就会先后打这几趟。</summary>
+    private static FakeHandler SettingsHandler() => new(request => Support.Reply(HttpStatusCode.OK,
+        Support.SealRestResponse(
+            request.Path.EndsWith("/leave", StringComparison.Ordinal) ? "{\"ok\":true}"
+            : request.Path.EndsWith("/senders", StringComparison.Ordinal) ? SendersJson()
+            : request.Path.EndsWith("/devices", StringComparison.Ordinal) ? "[]"
+            : ChannelsJson())));
+
+    private static bool IsLeave(RecordedRequest request) =>
+        request.Method == "POST" && request.Path.EndsWith("/leave", StringComparison.Ordinal);
 
     private static string ChannelsJson() =>
         "{\"channels\":[{\"channel_no\":\"" + Channel + "\",\"name\":\"监控告警\",\"max_level\":\"warning\"," +

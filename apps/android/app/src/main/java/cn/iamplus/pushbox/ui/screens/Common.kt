@@ -302,6 +302,29 @@ internal fun InlineError(message: String, modifier: Modifier = Modifier,
     }
 }
 
+/**
+ * 会丢数据或作废凭据的确认框：确认键统一 error 色，文案用动词（"归档/清空/退出"），
+ * 用户看到的是"我要做什么"，而不是每张弹窗都点同一个"确定"。
+ */
+@Composable
+internal fun DangerConfirmDialog(title: String, body: String, confirmLabel: String,
+    onDismiss: () -> Unit, onConfirm: () -> Unit, enabled: Boolean = true) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = {
+            TextButton(enabled = enabled, onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error)) {
+                Text(confirmLabel)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.confirm_cancel)) }
+        })
+}
+
 /** 顶栏与设置页共用：把 SyncEngine 状态翻译成"已连接/连接中/未连接" + 颜色。 */
 @Composable
 internal fun connectionLabel(state: SyncEngine.State): Pair<String, Color> {

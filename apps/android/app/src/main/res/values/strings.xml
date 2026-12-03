@@ -80,6 +80,8 @@
     <string name="channel_none_hint">点顶栏「+」新建，或用频道号 + 密钥加入</string>
     <string name="channel_unnamed">未命名频道</string>
     <string name="channel_rotate">重置密钥</string>
+    <string name="channel_rotate_title">重置此频道的密钥？</string>
+    <string name="channel_rotate_desc">旧密钥立即失效，仍在用它的第三方投递会收到 401，必须改用新密钥；新密钥只显示这一次。此操作不可撤销。</string>
     <string name="channel_max_level">提醒强度上限</string>
     <string name="channel_level_prefix">提醒：%1$s</string>
     <string name="level_info">全部</string>
@@ -270,6 +272,15 @@
     <string name="confirm_cancel">取消</string>
     <!-- 纯浏览型弹窗（频道操作）的出口：那里没有"确定"这个动作，写"关闭"才是人话 -->
     <string name="confirm_close">关闭</string>
+    <string name="confirm_leave">退出</string>
+    <string name="confirm_rotate">重置</string>
+    <string name="confirm_rotate_recovery">轮换</string>
+    <string name="confirm_reset_no">换发</string>
+    <string name="confirm_revoke">吊销</string>
+    <string name="confirm_change_server">更换</string>
+    <string name="confirm_clear">清空</string>
+    <string name="confirm_clear_local">清理</string>
+    <string name="confirm_delete">删除</string>
 
     <!-- 后台常驻引导（§7.2 D18：保活靠系统白名单，不是我们自己硬拉 FGS） -->
     <string name="section_keepalive">后台常驻</string>
@@ -316,7 +327,7 @@
     <string name="rename_title">重命名会话</string>
     <string name="rename_save">保存</string>
     <string name="clear_dialog_title">清空聊天记录</string>
-    <string name="clear_dialog_body">将删除该会话在本机的全部消息，服务端仍保留历史，此操作不可在本机恢复。</string>
+    <string name="clear_dialog_body">将删除该会话的全部消息：服务端同步删除并同步到其他设备，此操作不可撤销。</string>
 
     <!-- 消息长按操作（§7.3：复制 / 删除） -->
     <string name="message_actions_title">消息</string>
@@ -399,6 +410,8 @@
     <string name="channel_subscribe">加入</string>
     <string name="channel_unsubscribe">退出频道</string>
     <string name="channel_unsubscribe_done">已退出频道</string>
+    <string name="channel_leave_title">退出此频道？</string>
+    <string name="channel_leave_desc">这台设备将不再接收该频道的新消息；本机已缓存的消息保留。想恢复接收，重新输入频道号与密钥加入即可。</string>
     <string name="channel_filter_only">只接收已加入的频道</string>
     <string name="channel_filter_only_desc">开启后这台设备只收已加入频道的消息，其余频道仍在服务器上好着，只是这台不弹。关掉即恢复全收，加入关系不会丢。</string>
     <string name="channel_filter_only_empty">已开启「只接收已加入的频道」，但一台都没加入——这台设备现在收不到任何消息。</string>

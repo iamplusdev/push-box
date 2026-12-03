@@ -69,7 +69,7 @@
                         <MenuItem Tag="rename" Header="重命名…" Click="OnRenameConversation" />
                         <MenuItem Tag="avatar" Header="设头像…" Click="OnSetAvatar" />
                         <Separator />
-                        <MenuItem Tag="clear" Header="清空聊天记录" Click="OnClearConversation" />
+                        <MenuItem Tag="clear" Header="清空聊天记录…" Click="OnClearConversation" />
                     </ContextMenu>
                 </Grid.ContextMenu>
                 <Grid.RowDefinitions>

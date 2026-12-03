@@ -282,23 +282,12 @@ internal fun ConversationMenu(row: ConversationRow, onDismiss: () -> Unit,
         notifier.hasSenderException(row.channelNo, row.senderId)
     }
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(R.string.clear_dialog_title)) },
-            text = { Text(stringResource(R.string.clear_dialog_body)) },
-            confirmButton = {
-                TextButton(onClick = { confirmClear = false; onClear(); onDismiss() },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )) {
-                    Text(stringResource(R.string.confirm_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
-            })
+        DangerConfirmDialog(
+            title = stringResource(R.string.clear_dialog_title),
+            body = stringResource(R.string.clear_dialog_body),
+            confirmLabel = stringResource(R.string.confirm_clear),
+            onDismiss = { confirmClear = false },
+            onConfirm = { confirmClear = false; onClear(); onDismiss() })
         return
     }
     AlertDialog(
@@ -724,23 +713,12 @@ internal fun MessageActionSheet(row: MessageRow, onDismiss: () -> Unit, onDelete
     // §7.4 D17：长按气泡补"保存图片 / 查看原始 JSON"
     val saveImage = rememberMediaSaver()
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(stringResource(R.string.delete_dialog_title)) },
-            text = { Text(stringResource(R.string.delete_dialog_body)) },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDismiss(); onDelete() },
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    )) {
-                    Text(stringResource(R.string.confirm_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
-            })
+        DangerConfirmDialog(
+            title = stringResource(R.string.delete_dialog_title),
+            body = stringResource(R.string.delete_dialog_body),
+            confirmLabel = stringResource(R.string.confirm_delete),
+            onDismiss = { confirmDelete = false },
+            onConfirm = { confirmDelete = false; onDismiss(); onDelete() })
         return
     }
     if (showJson) {

@@ -145,7 +145,6 @@ import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.DisposableEffect
@@ -450,54 +449,36 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
     }
 
     if (showConfirm) {
-        AlertDialog(
-            onDismissRequest = { showConfirm = false },
-            title = { Text(stringResource(R.string.change_server)) },
-            text = { Text(stringResource(R.string.change_server_desc)) },
-            confirmButton = {
-                TextButton(onClick = { showConfirm = false; onLogout() }) {
-                    Text(stringResource(R.string.confirm_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showConfirm = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
-            })
+        DangerConfirmDialog(
+            title = stringResource(R.string.change_server),
+            body = stringResource(R.string.change_server_desc),
+            confirmLabel = stringResource(R.string.confirm_change_server),
+            onDismiss = { showConfirm = false },
+            onConfirm = { showConfirm = false; onLogout() })
     }
     revokeTarget?.let { target ->
-        AlertDialog(
-            onDismissRequest = { revokeTarget = null },
-            title = { Text(stringResource(R.string.device_revoke_title)) },
-            text = { Text(stringResource(R.string.device_revoke_desc)) },
-            confirmButton = {
-                TextButton(enabled = !busyDevice, onClick = {
-                    revokeTarget = null
-                    vm.revokeDevice(identity, target.deviceId)
-                }) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { revokeTarget = null }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.device_revoke_title),
+            body = stringResource(R.string.device_revoke_desc),
+            confirmLabel = stringResource(R.string.confirm_revoke),
+            enabled = !busyDevice,
+            onDismiss = { revokeTarget = null },
+            onConfirm = {
+                revokeTarget = null
+                vm.revokeDevice(identity, target.deviceId)
             })
     }
     if (rotateConfirm) {
-        AlertDialog(
-            onDismissRequest = { rotateConfirm = false },
-            title = { Text(stringResource(R.string.recovery_code_rotate_title)) },
-            text = { Text(stringResource(R.string.recovery_code_rotate_desc)) },
-            confirmButton = {
-                TextButton(enabled = !rotating, onClick = {
-                    rotateConfirm = false
-                    expectReveal = true
-                    vm.rotateRecoveryCode(identity)
-                }) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { rotateConfirm = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.recovery_code_rotate_title),
+            body = stringResource(R.string.recovery_code_rotate_desc),
+            confirmLabel = stringResource(R.string.confirm_rotate_recovery),
+            enabled = !rotating,
+            onDismiss = { rotateConfirm = false },
+            onConfirm = {
+                rotateConfirm = false
+                expectReveal = true
+                vm.rotateRecoveryCode(identity)
             })
     }
 }
@@ -670,38 +651,26 @@ internal fun SettingsDataPage(vm: SettingsViewModel, modifier: Modifier) {
     }
 
     if (showClear) {
-        AlertDialog(
-            onDismissRequest = { showClear = false },
-            title = { Text(stringResource(R.string.data_clear)) },
-            text = { Text(stringResource(R.string.data_clear_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClear = false
-                    vm.clearLocalData()
-                }) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClear = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.data_clear),
+            body = stringResource(R.string.data_clear_confirm),
+            confirmLabel = stringResource(R.string.confirm_clear_local),
+            onDismiss = { showClear = false },
+            onConfirm = {
+                showClear = false
+                vm.clearLocalData()
             })
     }
     // §7.4 清已读图片缓存：仅删已读消息关联的图片文件，消息本体与身份不动
     if (showClearMedia) {
-        AlertDialog(
-            onDismissRequest = { showClearMedia = false },
-            title = { Text(stringResource(R.string.data_clear_media)) },
-            text = { Text(stringResource(R.string.data_clear_media_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearMedia = false
-                    vm.clearReadMediaCache()
-                }) { Text(stringResource(R.string.confirm_ok)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearMedia = false }) {
-                    Text(stringResource(R.string.confirm_cancel))
-                }
+        DangerConfirmDialog(
+            title = stringResource(R.string.data_clear_media),
+            body = stringResource(R.string.data_clear_media_confirm),
+            confirmLabel = stringResource(R.string.confirm_clear_local),
+            onDismiss = { showClearMedia = false },
+            onConfirm = {
+                showClearMedia = false
+                vm.clearReadMediaCache()
             })
     }
 }
