@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -610,6 +611,101 @@ public sealed class MainModelTest : IDisposable
         Assert.Equal(string.Empty, TimeFormat.DateLabel(0L));
         // 去年的同一天要带年份，否则"12月12日"会被读成今年
         Assert.Equal("2025年12月12日", TimeFormat.DateLabel(Day0));
+    }
+
+    // ---- 会话内按日期筛选（不做全文搜索）------------------------------------------------------------
+
+    /// <summary>库里的日键是 yyyy-MM-dd；用例按本地时区算，跟 SQL 的 'localtime' 是同一套。</summary>
+    private static string DayOf(long millis) =>
+        DateTimeOffset.FromUnixTimeMilliseconds(millis).LocalDateTime
+            .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    [Fact]
+    public void DayLabelSpeaksTheSameChineseAsTheDateDividers()
+    {
+        var today = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var yesterday = DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Assert.Equal("今天", TimeFormat.DayLabel(today));
+        Assert.Equal("昨天", TimeFormat.DayLabel(yesterday));
+        // 解析不了就原样给回去，不替库里的怪值编一个日期
+        Assert.Equal("not-a-day", TimeFormat.DayLabel("not-a-day"));
+    }
+
+    [Fact]
+    public void DateFilterShowsOnlyThatLocalDayAndClearsBackToTheWholeTimeline()
+    {
+        Seed(1, "d1", createdAt: Day0);
+        Seed(2, "d2", createdAt: Day0 + 2 * 60 * 60 * 1000);
+        Seed(3, "d3", createdAt: Day0 + DayMs);
+        var model = Model();
+        model.Open(Channel, Grafana);
+
+        var days = model.MessageDays();
+        Assert.Equal(new[] { DayOf(Day0 + DayMs), DayOf(Day0) }, days.Select(d => d.Day).ToArray());
+        Assert.Equal(new[] { 1, 2 }, days.Select(d => d.Count).ToArray());
+
+        model.SetDateFilter(DayOf(Day0));
+
+        Assert.True(model.IsDateFiltered);
+        Assert.Equal(new[] { "d1", "d2" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId).ToArray());
+        Assert.Single(model.Timeline().OfType<DateDivider>());
+
+        model.ClearDateFilter();
+
+        Assert.False(model.IsDateFiltered);
+        Assert.Null(model.DateFilterDay);
+        Assert.Equal(new[] { "d1", "d2", "d3" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId).ToArray());
+    }
+
+    [Fact]
+    public void TheDateFilterReachesPastTheSevenDayWindow()
+    {
+        Seed(1, "old", createdAt: Day0);
+        Seed(2, "mid", createdAt: Day0 + 10 * DayMs);
+        Seed(3, "new", createdAt: Day0 + 20 * DayMs);
+        var model = Model();
+        model.Open(Channel, Grafana);
+
+        // 常规时间线只有 7 天：更早的两条不画
+        Assert.Equal(new[] { "new" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId).ToArray());
+
+        // 日期筛选是直接查库，不受 7 天窗口约束
+        model.SetDateFilter(DayOf(Day0));
+        Assert.Equal(new[] { "old" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId).ToArray());
+    }
+
+    [Fact]
+    public void ADayWithNoMessagesSaysItIsThatDayThatIsEmpty()
+    {
+        Seed(1, "m1", createdAt: Day0);
+        var model = Model();
+        model.Open(Channel, Grafana);
+
+        model.SetDateFilter(DayOf(Day0 - DayMs));
+
+        Assert.Empty(model.Timeline());
+        Assert.Equal("这一天没有消息", model.TimelineEmptyState.Title);
+    }
+
+    [Fact]
+    public void SwitchingConversationsDropsTheDayFilter()
+    {
+        Seed(1, "m1", createdAt: Day0);
+        Seed(2, "other", sender: "deploy", createdAt: Day0);
+        var model = Model();
+        model.Open(Channel, Grafana);
+        model.SetDateFilter(DayOf(Day0));
+
+        model.Open(Channel, "deploy");
+
+        Assert.False(model.IsDateFiltered);
+        Assert.Null(model.DateFilterDay);
+        Assert.Equal(new[] { "other" },
+            model.Timeline().OfType<MessageItem>().Select(m => m.MsgId).ToArray());
     }
 
     [Fact]

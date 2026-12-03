@@ -888,6 +888,104 @@ public sealed class MainWindowTest : IDisposable
         Assert.True(failure is null, failure?.ToString());
     }
 
+    /// <summary>
+    /// 日期筛选的三个可见面：按钮只在开着会话时出现、菜单按天列出条数、点一天之后胶囊顶上来、
+    /// 点胶囊回全部消息。菜单与筛选本身是窗口和模型的活儿，这里断的是"这一屏真的跟着变了"。
+    /// </summary>
+    [Fact]
+    public void TheDateButtonFiltersToASingleLocalDayAndTheChipClearsIt()
+    {
+        var day1 = new DateTimeOffset(new DateTime(2025, 12, 10, 8, 0, 0, DateTimeKind.Local))
+            .ToUnixTimeMilliseconds();
+        var day2 = day1 + 24 * 60 * 60 * 1000;
+        _db.ApplyMessage(DayMsg(1, "d1", day1));
+        _db.ApplyMessage(DayMsg(2, "d2", day1 + 60 * 60 * 1000));
+        _db.ApplyMessage(DayMsg(3, "d3", day2));
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var window = new MainWindow(_db, _identities,
+                    new ReadReporter(_db, _identities, Offline()),
+                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -10000,
+                    Top = -10000,
+                    ShowActivated = false
+                };
+                window.Show();
+                Sta.PumpUntil(() => window.IsLoaded);
+                // 没开会话就没有"按日期查看"的对象
+                Assert.Equal(Visibility.Collapsed, window.DateFilterButtonProbe);
+
+                window.OpenConversation(Channel, Grafana);
+                Sta.PumpUntil(() => window.TimelineRealizedProbe > 0
+                                    && window.TimelineFromBottomProbe <= 1);
+                Assert.Equal(Visibility.Visible, window.DateFilterButtonProbe);
+                Assert.Equal(Visibility.Collapsed, window.DateFilterChipProbe);
+                // 3 条消息 + 2 个日期头
+                Assert.Equal(5, window.TimelineItemCountProbe);
+
+                var menu = window.OpenDateMenu();
+                Assert.NotNull(menu);
+                Sta.PumpUntil(() => menu!.IsOpen);
+                Assert.Same(window.DateMenuProbe, menu);
+                var days = menu!.Items.OfType<MenuItem>().ToList();
+                Assert.Equal(2, days.Count);
+                // 倒序：最近的一天在最上面
+                Assert.EndsWith("· 1 条", (string)days[0].Header!);
+                Assert.EndsWith("· 2 条", (string)days[1].Header!);
+                Assert.All(days, d => Assert.False(d.IsChecked));
+
+                // 点更早那一天的条目：时间线只剩那天的两条 + 一个日期头。
+                // 合成事件不会走 MenuItem 自己的"点了就收起"，手动收掉再往下走
+                days[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu.IsOpen = false;
+                Sta.PumpUntil(() => !menu.IsOpen);
+                Sta.PumpUntil(() => window.TimelineItemCountProbe == 3);
+                Assert.Equal(Visibility.Visible, window.DateFilterChipProbe);
+                Assert.StartsWith("只看 ", window.DateFilterChipTextProbe);
+                Assert.EndsWith("✕", window.DateFilterChipTextProbe);
+
+                // 筛着的时候菜单顶上先给一条"查看全部消息"，选中的那天打着勾
+                // （天还是倒序，勾在最后一个条目上）
+                menu = window.OpenDateMenu();
+                Assert.NotNull(menu);
+                Sta.PumpUntil(() => menu!.IsOpen);
+                var entries = menu!.Items.OfType<MenuItem>().ToList();
+                menu.IsOpen = false;
+                Sta.PumpUntil(() => !menu.IsOpen);
+                Assert.Equal("查看全部消息", entries[0].Header);
+                Assert.True(entries[2].IsChecked);
+
+                // 胶囊是一键回到全部消息
+                var chip = (Button)window.FindName("DateFilterChip")!;
+                chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Sta.PumpUntil(() => window.TimelineItemCountProbe == 5);
+                Assert.Equal(Visibility.Collapsed, window.DateFilterChipProbe);
+
+                window.Close();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "日期筛选没有按时跑完");
+        Assert.True(failure is null, failure?.ToString());
+    }
+
     /// <summary>网络这条支路一律当场失败：这里测的是骨架，不是任何一次请求。</summary>
     private static DeviceClient Offline() => new(new HttpClient(new ThrowingHandler(
         new HttpRequestException("骨架用例不该发请求"))));
@@ -1752,4 +1850,9 @@ public sealed class MainWindowTest : IDisposable
     private static MessageFrame Msg(long seq, string id, string sender) => new(
         seq, id, Channel, sender, "Grafana", null, "text", null, "摘要", "正文", "info", null, null,
         Array.Empty<MediaSlot>(), true, 1_765_500_000_000L + seq, false);
+
+    /// <summary>同一形状，但时间由用例给——日期筛选的用例要能指定"哪一天"。</summary>
+    private static MessageFrame DayMsg(long seq, string id, long createdAt) => new(
+        seq, id, Channel, Grafana, "Grafana", null, "text", null, "摘要", "正文", "info", null, null,
+        Array.Empty<MediaSlot>(), true, createdAt, false);
 }

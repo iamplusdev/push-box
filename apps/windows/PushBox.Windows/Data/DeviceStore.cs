@@ -214,6 +214,19 @@ public sealed class DeviceStore : IDisposable
         " WHERE channel_no = :channel_no AND sender_id = :sender_id AND seq <= :from_seq" +
         " ORDER BY seq DESC LIMIT :limit;";
 
+    // 按本地时区切自然日：与 TimeFormat.DayKey 的显示口径同一套换算，否则菜单上的"12月3日"
+    // 会和日期分节头对不上。created_at 是毫秒，先除以 1000 再交给 unixepoch。
+    private const string MessageDaysSql =
+        "SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') AS day, COUNT(*)" +
+        " FROM messages WHERE channel_no = :channel_no AND sender_id = :sender_id" +
+        " GROUP BY day ORDER BY day DESC LIMIT :limit;";
+
+    private const string DayMessagesSql =
+        "SELECT " + MessageColumns + " FROM messages" +
+        " WHERE channel_no = :channel_no AND sender_id = :sender_id" +
+        " AND strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') = :day" +
+        " ORDER BY seq ASC LIMIT :limit;";
+
     private const string FtsSearchSql =
         "SELECT " + MessageColumns + " FROM messages" +
         " WHERE rowid IN (SELECT rowid FROM fts_messages WHERE fts_messages MATCH :term)";
@@ -849,6 +862,47 @@ public sealed class DeviceStore : IDisposable
         // 上面按 DESC 取窗口，正序返回才和会话详情页的时间线一致
         page.Reverse();
         return page;
+    }
+
+    /// <summary>本地库里某一天有多少条：日期筛选菜单上"12月3日 · 12 条"的那个数就是它。</summary>
+    public sealed record MessageDay(string Day, int Count);
+
+    /// <summary>
+    /// 这条会话线在本地库里占着哪几个自然日（按天倒序，最多 <paramref name="limit"/> 天）。
+    /// 页面上的日期筛选读的是这里：只按时间切，不搜正文。
+    /// </summary>
+    public IReadOnlyList<MessageDay> MessageDays(string channelNo, string senderId, int limit = 60)
+    {
+        var days = new List<MessageDay>();
+        lock (_gate)
+        {
+            using var cmd = Command(_db, null, MessageDaysSql);
+            cmd.Parameters.AddWithValue(":channel_no", channelNo);
+            cmd.Parameters.AddWithValue(":sender_id", senderId);
+            cmd.Parameters.AddWithValue(":limit", limit);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read()) days.Add(new MessageDay(reader.GetString(0), (int)reader.GetInt64(1)));
+        }
+
+        return days;
+    }
+
+    /// <summary>
+    /// 某一天的全部消息（正序）。一天多到离谱时截断在 <paramref name="limit"/> 条——筛选是给人翻的，
+    /// 不是导出，一条会话线一天过千条在推送场景里也不正常。
+    /// </summary>
+    public IReadOnlyList<MessageRow> MessagesOfDay(string channelNo, string senderId, string day, int limit = 1000)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command(_db, null, DayMessagesSql);
+            cmd.Parameters.AddWithValue(":channel_no", channelNo);
+            cmd.Parameters.AddWithValue(":sender_id", senderId);
+            cmd.Parameters.AddWithValue(":day", day);
+            cmd.Parameters.AddWithValue(":limit", limit);
+            using var reader = cmd.ExecuteReader();
+            return ReadMessages(reader);
+        }
     }
 
     /// <summary>

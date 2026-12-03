@@ -118,6 +118,14 @@ public static class TimeFormat
             : Local(millis).ToString("yyyy年M月d日", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>把库里的日键（yyyy-MM-dd，本地时区）说成跟分节头一样的中文短式：今天/昨天/M月d日/yyyy年M月d日。</summary>
+    public static string DayLabel(string day)
+    {
+        if (!DateTime.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var local)) return day;
+        return DateLabel(new DateTimeOffset(local).ToUnixTimeMilliseconds());
+    }
+
     public static string ListClock(long millis) => ListClock(millis, DateTimeOffset.Now.ToUnixTimeMilliseconds());
 
     /// <summary>
@@ -249,6 +257,12 @@ public sealed class MainModel
     /// <summary>服务端那边还翻不翻得动；null = 还没问过。</summary>
     private bool? _serverHasMore;
 
+    /// <summary>日期筛选选中的那一天（yyyy-MM-dd，本地时区）；null = 不筛，看常规时间线。</summary>
+    private string? _dateFilterDay;
+
+    /// <summary>筛选一屏最多铺多少条：按天翻历史不是导出，只是给库加一道上限。</summary>
+    public const int DayLimit = 1000;
+
     /// <summary>换会话就加一：上一次请求晚回来时据此判断"这页已经不归这一屏了"。</summary>
     private int _historyGeneration;
 
@@ -289,8 +303,39 @@ public sealed class MainModel
     /// <summary>托盘那一行的未读总数（§7.3 的角标在 PC 上没有 launcher 可挂，落点是 tooltip）。</summary>
     public int TotalUnread() => Conversations().Sum(c => c.UnreadCount);
 
+    /// <summary>日期筛选状态：指哪一天、怎么称呼它。窗口只照抄，不自己判断。</summary>
+    public bool IsDateFiltered => _dateFilterDay is not null;
+
+    public string? DateFilterDay => _dateFilterDay;
+
+    public string DateFilterLabel =>
+        _dateFilterDay is null ? string.Empty : TimeFormat.DayLabel(_dateFilterDay);
+
+    /// <summary>这条会话在本地库里占着哪几个自然日（倒序）。筛的是时间，不是正文。</summary>
+    public IReadOnlyList<DeviceStore.MessageDay> MessageDays() =>
+        _selected is null
+            ? Array.Empty<DeviceStore.MessageDay>()
+            : _db.MessageDays(_selected.ChannelNo, _selected.SenderId);
+
+    public void SetDateFilter(string day)
+    {
+        if (_selected is null || string.IsNullOrWhiteSpace(day)) return;
+        _dateFilterDay = day;
+        Raise();
+    }
+
+    public void ClearDateFilter()
+    {
+        if (_dateFilterDay is null) return;
+        _dateFilterDay = null;
+        Raise();
+    }
+
+    /// <summary>筛了日期就只看那一天（直接查库，不走 7 天窗口那套游标）；不筛就是原来的时间线。</summary>
     public IReadOnlyList<TimelineItem> Timeline() =>
-        BuildTimeline(DisplayRows());
+        _selected is not null && _dateFilterDay is { } day
+            ? BuildTimeline(_db.MessagesOfDay(_selected.ChannelNo, _selected.SenderId, day, DayLimit), _selected)
+            : BuildTimeline(DisplayRows());
 
     /// <summary>
     /// 只读地看一眼<b>别的</b>会话的第一屏：不动游标、不清红点、不广播，也不碰 <see cref="_window"/>。
@@ -363,13 +408,16 @@ public sealed class MainModel
         _ => new("还没有会话", "每个频道、每位发送者各成一条会话", EmptyAction.CreateChannel)
     };
 
-    /// <summary>对话区那半的空态：打开的会话一条消息都没有时说什么。看的是同一次回放的结局。</summary>
-    public EmptyState TimelineEmptyState => _phase switch
-    {
-        EmptyPhase.Loading => new("正在同步历史消息…", string.Empty, EmptyAction.None),
-        EmptyPhase.Failed => new("历史消息没取回来", "检查网络连接，然后重试", EmptyAction.Retry),
-        _ => new("还没有消息", string.Empty, EmptyAction.None)
-    };
+    /// <summary>对话区那半的空态：打开的会话一条消息都没有时说什么。看的是同一次回放的结局。
+    /// 筛了日期就只由筛选说了算——那是"这一天没有"，不是"还没有消息"。</summary>
+    public EmptyState TimelineEmptyState => IsDateFiltered
+        ? new("这一天没有消息", string.Empty, EmptyAction.None)
+        : _phase switch
+        {
+            EmptyPhase.Loading => new("正在同步历史消息…", string.Empty, EmptyAction.None),
+            EmptyPhase.Failed => new("历史消息没取回来", "检查网络连接，然后重试", EmptyAction.Retry),
+            _ => new("还没有消息", string.Empty, EmptyAction.None)
+        };
 
     /// <summary>
     /// 气泡那一竖列的宽度上限：§9.2 的 72%（窄屏 78%），再封在 900 之内。
@@ -450,6 +498,8 @@ public sealed class MainModel
         if (_db.FindConversation(channelNo, senderId) is null) return;
 
         ResetHistoryWindow();
+        // 换一条会话就是新的一屏：上一条选的"只看某一天"不该带过来
+        _dateFilterDay = null;
         _windowBelow = long.MaxValue;
         _olderThanSeq = long.MaxValue;
         var first = _db.MessagesPage(channelNo, senderId, _windowBelow, PageLimit).ToList();
@@ -474,6 +524,7 @@ public sealed class MainModel
     {
         _selected = null;
         _window = new List<MessageRow>();
+        _dateFilterDay = null;
         _windowBelow = long.MaxValue;
         _olderThanSeq = long.MaxValue;
         ResetHistoryWindow();

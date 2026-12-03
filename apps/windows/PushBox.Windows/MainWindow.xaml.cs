@@ -59,6 +59,9 @@ public partial class MainWindow : Window
     /// <summary>没贴在底部时落进来的新消息数（§9.3 的胶囊），回到底部就清零。</summary>
     private int _newBelow;
 
+    /// <summary>这一屏画的时候筛的是哪一天（null = 没筛）：跟模型对不上就说明筛子换了，要落底。</summary>
+    private string? _paintedFilterDay;
+
     /// <summary>时间线那一份行数据（<see cref="SyncTimeline"/> 往后补的就是它）。</summary>
     private ObservableCollection<TimelineItem>? _rows;
 
@@ -326,6 +329,11 @@ public partial class MainWindow : Window
     public Visibility NewBelowProbe => NewBelow.Visibility;
     public string NewBelowTextProbe => NewBelowText.Text;
 
+    /// <summary>日期筛选那三样：按钮（开着会话才有）、胶囊（筛着才有）与胶囊上那句话。</summary>
+    public Visibility DateFilterButtonProbe => DateFilterButton.Visibility;
+    public Visibility DateFilterChipProbe => DateFilterChip.Visibility;
+    public string DateFilterChipTextProbe => DateFilterChipText.Text;
+
     /// <summary>点通知之后到底落在了哪条会话上——这条只有把窗口对象建出来才看得见。</summary>
     public Views.ConversationItem? SelectedConversationProbe => _model.Selected;
 
@@ -474,6 +482,13 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // 日期按钮是字形，同样给它一个窗口级组合键：Ctrl+G 开"按日期查看"的菜单
+        if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            if (OpenDateMenu() is not null) e.Handled = true;
+            return;
+        }
+
         if (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))
         {
             if (OpenRowMenuForKeyboard() is not null) e.Handled = true;
@@ -524,6 +539,54 @@ public partial class MainWindow : Window
     {
         if (sender is ContextMenu menu) menu.Placement = PlacementMode.MousePoint;
     };
+
+    private ContextMenu? _dateMenu;
+
+    /// <summary>刚开出来的日期菜单（关掉就没有了）。测试从窗口问，拿不到别的实例。</summary>
+    public ContextMenu? DateMenuProbe => _dateMenu is { IsOpen: true } ? _dateMenu : null;
+
+    private void OnDateFilterClicked(object sender, RoutedEventArgs e) => OpenDateMenu();
+
+    private void OnClearDateFilter(object sender, RoutedEventArgs e) => _model.ClearDateFilter();
+
+    /// <summary>
+    /// "按日期查看"：条目是这条会话在本地库里占着的每一天（倒序）+ 每条的条数，点一条只筛那一天。
+    /// 筛着的时候顶上先给一条"查看全部消息"。菜单本身用 App.xaml 那套隐式样式，跟深浅色走。
+    /// </summary>
+    public ContextMenu? OpenDateMenu()
+    {
+        if (_model.Selected is null) return null;
+        if (_dateMenu is { IsOpen: true } previous) previous.IsOpen = false;
+        var menu = new ContextMenu { PlacementTarget = DateFilterButton, Placement = PlacementMode.Bottom };
+
+        if (_model.IsDateFiltered)
+        {
+            var all = new MenuItem { Header = "查看全部消息" };
+            all.Click += (_, _) => _model.ClearDateFilter();
+            menu.Items.Add(all);
+            menu.Items.Add(new Separator());
+        }
+
+        var days = _model.MessageDays();
+        if (days.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "这条会话还没有可查的历史", IsEnabled = false });
+        }
+
+        foreach (var day in days)
+        {
+            var item = new MenuItem
+            {
+                Header = TimeFormat.DayLabel(day.Day) + " · " + day.Count + " 条",
+                IsChecked = day.Day == _model.DateFilterDay
+            };
+            item.Click += (_, _) => _model.SetDateFilter(day.Day);
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+        return _dateMenu = menu;
+    }
 
     /// <summary>行模板的根节点上挂的就是那颗菜单：容器 → 内容宿主 → 模板根，逐层往下找。</summary>
     private static ContextMenu? MenuIn(DependencyObject root)
@@ -816,11 +879,22 @@ public partial class MainWindow : Window
         QueuePrewarm(conversations);
     }
 
-    /// <summary>§9.3 的"新消息"胶囊：数的是"用户没贴在底部时落进来的那几条"，一回到栈底就清零。</summary>
+    /// <summary>§9.3 的"新消息"胶囊：数的是"用户没贴在底部时落进来的那几条"，一回到栈底就清零。
+    /// 日期筛选是一屏查出来的历史，没有"底部之外又来了新消息"这回事，胶囊在这一屏不出现。</summary>
     private void PaintNewBelow()
     {
-        NewBelow.Visibility = _newBelow > 0 ? Visibility.Visible : Visibility.Collapsed;
-        NewBelowText.Text = _newBelow > 0 ? MainModel.NewBelowLabel(_newBelow) : string.Empty;
+        var count = _model.IsDateFiltered ? 0 : _newBelow;
+        NewBelow.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        NewBelowText.Text = count > 0 ? MainModel.NewBelowLabel(count) : string.Empty;
+    }
+
+    /// <summary>顶栏那两样：日期按钮（打开会话才有）、"只看某一天"的胶囊（筛着才有）。</summary>
+    private void PaintDateFilter(bool opened)
+    {
+        DateFilterButton.Visibility = opened ? Visibility.Visible : Visibility.Collapsed;
+        var filtered = opened && _model.IsDateFiltered;
+        DateFilterChip.Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
+        DateFilterChipText.Text = filtered ? "只看 " + _model.DateFilterLabel + "  ✕" : string.Empty;
     }
 
     /// <summary>
@@ -829,8 +903,10 @@ public partial class MainWindow : Window
     /// </summary>
     private void PaintOlderNotice()
     {
-        var loading = _model.IsLoadingOlder;
-        var failed = !loading && _model.OlderHistoryFailed && _model.CanFetchOlder;
+        // 筛着日期时这一屏是查出来的某一天，服务端补历史那条线不在这一屏的账上
+        var filtered = _model.IsDateFiltered;
+        var loading = !filtered && _model.IsLoadingOlder;
+        var failed = !filtered && !loading && _model.OlderHistoryFailed && _model.CanFetchOlder;
         OlderNotice.Visibility = loading || failed ? Visibility.Visible : Visibility.Collapsed;
         OlderNotice.IsEnabled = failed;
         OlderNoticeText.Text = loading
@@ -996,6 +1072,13 @@ public partial class MainWindow : Window
         var opened = _model.Selected is not null;
         NoConversationBar.Visibility = opened ? Visibility.Collapsed : Visibility.Visible;
         ConversationTitle.Text = _model.Selected?.DisplayName ?? string.Empty;
+        PaintDateFilter(opened);
+        // 筛的日子变了就是换了一屏（选一天或清掉筛选）：落到这一屏的底部，别把上一屏的偏移带过来
+        if (_model.DateFilterDay != _paintedFilterDay)
+        {
+            _paintedFilterDay = _model.DateFilterDay;
+            SnapToBottom();
+        }
         // 打开的会话一条都没有：正在取 / 确实没有 / 没取回来，三句话都由模型定
         var empty = opened && items.Count == 0;
         TimelineEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
@@ -1335,6 +1418,8 @@ public partial class MainWindow : Window
 
         // 这一屏还没摆好就先别翻页：虚拟化面板在首次布局时偏移本来就是 0，那不是"用户翻到顶了"
         if (!_timelineSettled) return;
+        // 筛着日期时这一屏没有接续翻页：滚到顶就停住，再往上没有东西可补
+        if (_model.IsDateFiltered) return;
         if (e.VerticalOffset > 0 || e.ExtentHeight <= e.ViewportHeight) return;
         var first = FirstRealized(scroller);
         if (first is null) return;
