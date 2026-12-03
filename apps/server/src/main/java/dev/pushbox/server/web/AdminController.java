@@ -90,7 +90,8 @@ public class AdminController {
   public Map<String, Object> listChannels(HttpServletRequest http) {
     // 验证 JWT（通过 guard.require 的 admin 路径分支）
     DeviceGuard.Authenticated auth = guard.require(http, null);
-    List<Map<String, Object>> list = channels.listAll();
+    List<Map<String, Object>> list =
+        channels.listAll(System.currentTimeMillis() - 24L * 60 * 60 * 1000);
     Map<String, Object> resp = new LinkedHashMap<>();
     resp.put("ok", true);
     resp.put("channels", list);

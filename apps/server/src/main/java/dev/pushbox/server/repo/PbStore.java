@@ -174,6 +174,25 @@ public class PbStore {
   }
 
   /**
+   * 管理台频道表的两个计数：已接入的未吊销设备数、近 24 小时未删除消息数。
+   * 设备数按 {@code channel_subscriptions} 算，与频道详情里列出的设备同一口径。
+   */
+  public Map<String, Row> adminChannelStats(long sinceMs) {
+    List<Row> rows = Db.selectListBySql("""
+        SELECT c.channel_no,
+               (SELECT COUNT(*) FROM channel_subscriptions cs
+                  INNER JOIN devices d ON d.device_id = cs.device_id
+                  WHERE cs.channel_no = c.channel_no AND d.revoked_at IS NULL) AS device_count,
+               (SELECT COUNT(*) FROM messages m
+                  WHERE m.channel_no = c.channel_no AND m.created_at >= ?
+                    AND m.deleted_at IS NULL) AS messages_24h
+        FROM channels c WHERE c.archived_at IS NULL""", sinceMs);
+    Map<String, Row> out = new LinkedHashMap<>();
+    for (Row row : rows) out.put(row.getString("channel_no"), row);
+    return out;
+  }
+
+  /**
    * §5.2/§14 治理位写入。列名只能取自这张白名单、值一律走占位符：{@code values} 直接来自不受信的
    * 请求体，拼进 SQL 的就是注入面，所以这里宁可多写一次校验也不靠调用方自觉。
    */

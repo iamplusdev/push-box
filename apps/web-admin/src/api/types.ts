@@ -14,6 +14,10 @@ export interface Channel {
   sender_whitelist_mode: number
   created_at: number
   archived_at: number | null
+  /** 已接入该频道的未吊销设备数（管理台列表用）。 */
+  device_count?: number
+  /** 近 24 小时未删除的消息数（管理台列表用）。 */
+  messages_24h?: number
 }
 
 export interface Device {

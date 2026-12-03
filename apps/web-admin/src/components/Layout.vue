@@ -24,13 +24,13 @@
           <el-icon><Cellphone /></el-icon>
           <span>设备管理</span>
         </el-menu-item>
-        <el-menu-item index="/scheduled-tasks">
-          <el-icon><Timer /></el-icon>
-          <span>定时推送</span>
-        </el-menu-item>
         <el-menu-item index="/messages">
           <el-icon><Search /></el-icon>
           <span>消息搜索</span>
+        </el-menu-item>
+        <el-menu-item index="/scheduled-tasks">
+          <el-icon><Timer /></el-icon>
+          <span>定时推送</span>
         </el-menu-item>
       </el-menu>
       <div class="aside-footer">

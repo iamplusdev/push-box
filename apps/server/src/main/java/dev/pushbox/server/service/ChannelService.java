@@ -397,13 +397,20 @@ public class ChannelService {
     return t.length() <= max ? t : t.substring(0, max);
   }
 
-  /** Web 管理台：列出所有未归档频道（跨 Space）。 */
-  public List<Map<String, Object>> listAll() {
+  /**
+   * Web 管理台：列出所有未归档频道（跨 Space），并带上管理台列表要的
+   * 设备数与近 24 小时消息数（{@code sinceMs} 为 24 小时窗口的起点）。
+   */
+  public List<Map<String, Object>> listAll(long sinceMs) {
+    Map<String, Row> stats = store.adminChannelStats(sinceMs);
     List<Map<String, Object>> out = new ArrayList<>();
     for (Row row : store.listAllChannels()) {
       Map<String, Object> item = view(row);
       // 跨 Space 列表要能区分频道归属哪一组；共用 view() 不带 group_id，这里单独补，不影响客户端契约
       item.put("group_id", row.getString("group_id"));
+      Row stat = stats.get(row.getString("channel_no"));
+      item.put("device_count", stat == null ? 0L : longValue(stat, "device_count", 0L));
+      item.put("messages_24h", stat == null ? 0L : longValue(stat, "messages_24h", 0L));
       out.add(item);
     }
     return out;

@@ -36,8 +36,16 @@
           <el-tag :type="levelTagType(row.max_level)" size="small">{{ levelLabel(row.max_level) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="max_images" label="图片上限" width="90" align="center" />
-      <el-table-column prop="rate_limit" label="限速/分" width="95" align="center" />
+      <el-table-column label="设备数" width="90" align="center">
+        <template #default="{ row }">
+          <span class="pb-mono">{{ row.device_count ?? 0 }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="近 24h 消息" width="110" align="center">
+        <template #default="{ row }">
+          <span class="pb-mono">{{ row.messages_24h ?? 0 }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">
           <el-tag v-if="row.muted" type="danger" size="small" effect="plain">已静音</el-tag>
