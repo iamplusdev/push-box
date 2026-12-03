@@ -16,12 +16,20 @@
       </template>
     </PageHeader>
 
-    <el-table v-loading="loading" :data="paged" stripe border style="width: 100%">
+    <el-table
+      v-loading="loading"
+      :data="paged"
+      stripe
+      border
+      style="width: 100%"
+      row-class-name="clickable-row"
+      @row-click="handleRowClick"
+    >
       <el-table-column label="设备 ID" min-width="260">
         <template #default="{ row }">
           <div class="id-cell">
             <span class="id-text pb-mono" :title="row.device_id">{{ row.device_id }}</span>
-            <CopyButton :text="row.device_id" label="设备 ID" />
+            <CopyButton :text="row.device_id" label="设备 ID" @click.stop />
           </div>
         </template>
       </el-table-column>
@@ -29,7 +37,16 @@
       <el-table-column prop="platform" label="平台" width="100" />
       <el-table-column label="所属空间" width="180" show-overflow-tooltip>
         <template #default="{ row }">
-          <span class="pb-mono">{{ row.group_id }}</span>
+          <router-link
+            v-if="row.group_id"
+            :to="{ path: '/channels', query: { keyword: row.group_id } }"
+            class="space-link pb-mono"
+            title="查看这个空间里的频道"
+            @click.stop
+          >
+            {{ row.group_id }}
+          </router-link>
+          <span v-else class="pb-mono">-</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="90" align="center">
@@ -55,7 +72,7 @@
             v-if="!row.revoked_at"
             type="danger"
             link
-            @click="handleRevoke(row)"
+            @click.stop="handleRevoke(row)"
           >吊销</el-button>
           <span v-else class="muted-dash">-</span>
         </template>
@@ -83,6 +100,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import CopyButton from '@/components/CopyButton.vue'
@@ -93,6 +111,8 @@ import { formatTime } from '@/utils/format'
 
 const ONLINE_WINDOW_MS = 90 * 1000
 const PAGE_SIZE = 20
+
+const router = useRouter()
 
 const loading = ref(false)
 const devices = ref<Device[]>([])
@@ -130,6 +150,12 @@ watch(
 
 function isOnline(row: Device): boolean {
   return !!row.last_seen_at && Date.now() - row.last_seen_at < ONLINE_WINDOW_MS
+}
+
+/** 设备没有独立详情页，整行主操作是去看它所在空间里有哪些频道。 */
+function handleRowClick(row: Device) {
+  if (!row.group_id) return
+  router.push({ path: '/channels', query: { keyword: row.group_id } })
 }
 
 async function fetchDevices() {
@@ -179,6 +205,15 @@ onMounted(fetchDevices)
   align-items: center;
   gap: 4px;
   min-width: 0;
+}
+
+.space-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+:deep(.clickable-row) {
+  cursor: pointer;
 }
 
 .id-text {

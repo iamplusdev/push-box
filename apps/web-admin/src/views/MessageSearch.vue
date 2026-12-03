@@ -72,7 +72,7 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="searched ? '没有匹配的消息' : '输入关键词后开始搜索'" />
+        <el-empty :description="emptyDescription" />
       </template>
     </el-table>
 
@@ -83,7 +83,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import { searchMessages, type MessageRow } from '@/api/messages'
@@ -99,6 +100,22 @@ const form = reactive({
   type: '',
   since: '' as string | number,
   limit: 50
+})
+
+// 频道表「近 24h 消息」带 channel_no 进来：频道号先填好，用户只补关键词
+const route = useRoute()
+function syncChannelFromQuery() {
+  const channelNo = route.query.channel_no
+  form.channel_no = typeof channelNo === 'string' ? channelNo : ''
+  messages.value = []
+  searched.value = false
+}
+watch(() => route.query.channel_no, syncChannelFromQuery, { immediate: true })
+
+const emptyDescription = computed(() => {
+  if (searched.value) return '没有匹配的消息'
+  if (form.channel_no) return `已限定频道 ${form.channel_no}，输入关键词后开始搜索`
+  return '输入关键词后开始搜索'
 })
 
 async function handleSearch() {

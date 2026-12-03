@@ -1,6 +1,6 @@
 <template>
   <el-container class="layout-container">
-    <el-aside :width="collapsed ? '64px' : '200px'" class="layout-aside" :class="{ collapsed }">
+    <el-aside :width="collapsed ? '92px' : '200px'" class="layout-aside" :class="{ collapsed }">
       <div class="logo">
         <h3>{{ collapsed ? 'PB' : 'PushBox' }}</h3>
         <span v-if="!collapsed" class="subtitle">管理台</span>
@@ -9,8 +9,6 @@
         :default-active="activeMenu"
         router
         class="side-menu"
-        :collapse="collapsed"
-        :collapse-transition="false"
       >
         <el-menu-item index="/dashboard">
           <el-icon><Odometer /></el-icon>
@@ -36,7 +34,7 @@
       <div class="aside-footer">
         <el-button text class="logout-btn" @click="handleLogout">
           <el-icon class="logout-icon"><SwitchButton /></el-icon>
-          <span v-if="!collapsed">退出登录</span>
+          <span>退出登录</span>
         </el-button>
       </div>
     </el-aside>
@@ -56,8 +54,8 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-// 断点与 PC 端窄屏一致取 768px：侧栏收成 64px 图标列，把横向空间让给内容区。
-// 不引第三方媒体查询库，matchMedia 的变化回调就够。
+// 断点与 PC 端窄屏一致取 768px：侧栏收成 92px 的图标 + 文字列。
+// 不再压成纯图标列——手机上没有 hover 提示，只剩图标就认不出是哪一页。
 const NARROW = '(max-width: 767px)'
 const query = window.matchMedia(NARROW)
 const collapsed = ref(query.matches)
@@ -145,8 +143,32 @@ function handleLogout() {
   margin-right: 8px;
 }
 
-.layout-aside.collapsed .logout-btn {
+.layout-aside.collapsed .side-menu :deep(.el-menu-item) {
+  flex-direction: column;
   justify-content: center;
+  gap: 2px;
+  height: auto;
+  min-height: 60px;
+  padding: 8px 4px;
+  line-height: var(--pb-line-label);
+  text-align: center;
+}
+
+.layout-aside.collapsed .side-menu :deep(.el-menu-item .el-icon) {
+  margin-right: 0;
+}
+
+.layout-aside.collapsed .side-menu :deep(.el-menu-item span) {
+  font-size: var(--pb-font-label);
+  line-height: var(--pb-line-label);
+}
+
+.layout-aside.collapsed .logout-btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  height: auto;
+  padding: 8px 4px;
 }
 
 .layout-aside.collapsed .logout-icon {

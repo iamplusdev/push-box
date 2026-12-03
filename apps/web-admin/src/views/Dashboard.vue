@@ -7,30 +7,39 @@
     </PageHeader>
 
     <el-row :gutter="16" class="stat-row">
-      <!-- 手机上一卡一行、窄屏两列、桌面四列：统计卡是纯数字，窄屏压成 1/6 宽谁都读不了 -->
+      <!-- 手机上一卡一行、窄屏两列、桌面四列：统计卡是纯数字，窄屏压成 1/6 宽谁都读不了。
+           每张卡都是去对应列表的入口——数字看完要能顺着点进去 -->
       <el-col :xs="24" :sm="12" :md="6">
-        <el-card shadow="never" class="stat-card">
-          <div class="stat-num">{{ stats.active_channels }}<span class="stat-sub">/ {{ stats.total_channels }}</span></div>
-          <div class="stat-label">活跃频道 / 总数</div>
-        </el-card>
+        <router-link to="/channels" class="stat-link">
+          <el-card shadow="hover" class="stat-card">
+            <div class="stat-num">{{ stats.active_channels }}<span class="stat-sub">/ {{ stats.total_channels }}</span></div>
+            <div class="stat-label">活跃频道 / 总数</div>
+          </el-card>
+        </router-link>
       </el-col>
       <el-col :xs="24" :sm="12" :md="6">
-        <el-card shadow="never" class="stat-card">
-          <div class="stat-num">{{ stats.active_devices }}<span class="stat-sub">/ {{ stats.total_devices }}</span></div>
-          <div class="stat-label">在册设备 / 总数</div>
-        </el-card>
+        <router-link to="/devices" class="stat-link">
+          <el-card shadow="hover" class="stat-card">
+            <div class="stat-num">{{ stats.active_devices }}<span class="stat-sub">/ {{ stats.total_devices }}</span></div>
+            <div class="stat-label">在册设备 / 总数</div>
+          </el-card>
+        </router-link>
       </el-col>
       <el-col :xs="24" :sm="12" :md="6">
-        <el-card shadow="never" class="stat-card">
-          <div class="stat-num">{{ stats.messages_today }}</div>
-          <div class="stat-label">今日消息</div>
-        </el-card>
+        <router-link to="/messages" class="stat-link">
+          <el-card shadow="hover" class="stat-card">
+            <div class="stat-num">{{ stats.messages_today }}</div>
+            <div class="stat-label">今日消息</div>
+          </el-card>
+        </router-link>
       </el-col>
       <el-col :xs="24" :sm="12" :md="6">
-        <el-card shadow="never" class="stat-card">
-          <div class="stat-num">{{ stats.live_messages }}</div>
-          <div class="stat-label">累计消息</div>
-        </el-card>
+        <router-link to="/messages" class="stat-link">
+          <el-card shadow="hover" class="stat-card">
+            <div class="stat-num">{{ stats.live_messages }}</div>
+            <div class="stat-label">累计消息</div>
+          </el-card>
+        </router-link>
       </el-col>
     </el-row>
 
@@ -131,6 +140,12 @@ onBeforeUnmount(() => {
 <style scoped>
 .stat-row {
   margin-bottom: 16px;
+}
+
+.stat-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
 }
 
 .stat-card {

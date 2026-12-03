@@ -29,7 +29,15 @@
       </template>
     </PageHeader>
 
-    <el-table v-loading="loading" :data="paged" stripe border style="width: 100%">
+    <el-table
+      v-loading="loading"
+      :data="paged"
+      stripe
+      border
+      style="width: 100%"
+      row-class-name="clickable-row"
+      @row-click="openEdit"
+    >
       <el-table-column prop="name" label="任务名" min-width="140" show-overflow-tooltip />
       <el-table-column label="分类" width="120" show-overflow-tooltip>
         <template #default="{ row }">
@@ -39,7 +47,11 @@
       </el-table-column>
       <el-table-column label="目标频道" width="180">
         <template #default="{ row }">
-          <router-link :to="`/channels/${row.channel_no}`" class="channel-link pb-mono">
+          <router-link
+            :to="`/channels/${row.channel_no}`"
+            class="channel-link pb-mono"
+            @click.stop
+          >
             {{ row.channel_no }}
           </router-link>
           <span class="channel-name">{{ row.channel_name }}</span>
@@ -74,6 +86,7 @@
           <el-switch
             :model-value="row.enabled === 1"
             :loading="toggling === row.task_id"
+            @click.stop
             @change="handleToggle(row, $event as boolean)"
           />
         </template>
@@ -122,9 +135,9 @@
       </el-table-column>
       <el-table-column label="操作" width="190" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link @click="openEdit(row)">编辑</el-button>
+          <el-button type="primary" link @click.stop="openEdit(row)">编辑</el-button>
           <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(row, cmd)">
-            <el-button link type="primary" class="row-more">更多</el-button>
+            <el-button link type="primary" class="row-more" @click.stop>更多</el-button>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item command="run" :disabled="running === row.task_id">
@@ -134,7 +147,7 @@
               </el-dropdown-menu>
             </template>
           </el-dropdown>
-          <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
+          <el-button type="danger" link @click.stop="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -1510,6 +1523,10 @@ onMounted(() => {
 .channel-link {
   color: var(--el-color-primary);
   text-decoration: none;
+}
+
+:deep(.clickable-row) {
+  cursor: pointer;
 }
 
 .channel-name {

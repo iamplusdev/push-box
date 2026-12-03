@@ -17,10 +17,22 @@
       </template>
     </PageHeader>
 
-    <el-table v-loading="loading" :data="paged" stripe border style="width: 100%">
+    <el-table
+      v-loading="loading"
+      :data="paged"
+      stripe
+      border
+      style="width: 100%"
+      row-class-name="clickable-row"
+      @row-click="handleRowClick"
+    >
       <el-table-column prop="channel_no" label="频道号码" width="130">
         <template #default="{ row }">
-          <router-link :to="`/channels/${row.channel_no}`" class="channel-link pb-mono">
+          <router-link
+            :to="`/channels/${row.channel_no}`"
+            class="channel-link pb-mono"
+            @click.stop
+          >
             {{ row.channel_no }}
           </router-link>
         </template>
@@ -43,7 +55,14 @@
       </el-table-column>
       <el-table-column label="近 24h 消息" width="110" align="center">
         <template #default="{ row }">
-          <span class="pb-mono">{{ row.messages_24h ?? 0 }}</span>
+          <router-link
+            :to="`/messages?channel_no=${row.channel_no}`"
+            class="msg-link pb-mono"
+            title="到消息搜索里查这个频道"
+            @click.stop
+          >
+            {{ row.messages_24h ?? 0 }}
+          </router-link>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="90" align="center">
@@ -59,7 +78,7 @@
       </el-table-column>
       <el-table-column label="操作" width="100" fixed="right">
         <template #default="{ row }">
-          <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
+          <el-button type="danger" link @click.stop="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -182,6 +201,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -193,9 +213,13 @@ import { formatTime, levelLabel, levelTagType } from '@/utils/format'
 
 const PAGE_SIZE = 20
 
+const route = useRoute()
+const router = useRouter()
+
 const loading = ref(false)
 const channels = ref<Channel[]>([])
-const keyword = ref('')
+// 从设备页点「所属空间」过来时带上 keyword，落地即筛出该空间的频道
+const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
 const page = ref(1)
 
 const filtered = computed(() => {
@@ -219,6 +243,14 @@ watch(keyword, () => {
   page.value = 1
 })
 
+// 从设备页带着空间进来看一次；再从菜单回频道页时把筛选清掉
+watch(
+  () => route.query.keyword,
+  kw => {
+    keyword.value = typeof kw === 'string' ? kw : ''
+  }
+)
+
 watch(
   () => filtered.value.length,
   len => {
@@ -226,6 +258,11 @@ watch(
     if (page.value > maxPage) page.value = maxPage
   }
 )
+
+/** 整行点进详情；删除与「近 24h」链接各自拦住冒泡，免得一次点击走两条路。 */
+function handleRowClick(row: Channel) {
+  router.push(`/channels/${row.channel_no}`)
+}
 
 async function fetchChannels() {
   loading.value = true
@@ -337,9 +374,14 @@ onMounted(fetchChannels)
 </script>
 
 <style scoped>
-.channel-link {
+.channel-link,
+.msg-link {
   color: var(--el-color-primary);
   text-decoration: none;
+}
+
+:deep(.clickable-row) {
+  cursor: pointer;
 }
 
 .table-footer {
