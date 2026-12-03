@@ -272,6 +272,16 @@ public class AdminController {
     return resp;
   }
 
+  /** 推送测试：按表单载荷真实发一条，不建任务、不走定时。 */
+  @PostMapping("/scheduled-tasks/test")
+  public Map<String, Object> testScheduledTask(@RequestBody byte[] body, HttpServletRequest http) {
+    guard.require(http, null);
+    Map<String, Object> resp = new LinkedHashMap<>();
+    resp.put("ok", true);
+    resp.putAll(scheduledTasks.testSend(readTaskInput(body)));
+    return resp;
+  }
+
   @PutMapping("/scheduled-tasks/{taskId}")
   public Map<String, Object> updateScheduledTask(@PathVariable String taskId,
       @RequestBody byte[] body, HttpServletRequest http) {

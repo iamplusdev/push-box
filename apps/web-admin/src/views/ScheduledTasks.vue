@@ -138,9 +138,9 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="tasks.length === 0 ? '暂无定时推送任务' : '没有符合筛选的任务'">
+        <el-empty :description="tasks.length === 0 ? '暂无定时任务' : '没有符合筛选的定时任务'">
           <el-button v-if="tasks.length === 0" type="primary" @click="openCreate">
-            新建第一个任务
+            新建第一条定时任务
           </el-button>
           <el-button v-else @click="clearFilters">清除筛选</el-button>
         </el-empty>
@@ -149,8 +149,8 @@
 
     <div class="table-footer" v-if="!loading && tasks.length > 0">
       <span
-        >共 {{ tasks.length }} 个任务<template v-if="keyword || categoryFilter"
-          >，筛选后 {{ filtered.length }} 个</template
+        >共 {{ tasks.length }} 条定时任务<template v-if="keyword || categoryFilter"
+          >，筛选后 {{ filtered.length }} 条</template
         ></span
       >
       <el-pagination
@@ -324,6 +324,62 @@
             <template #label>
               <span class="tab-label">计划<span v-if="scheduleError.length" class="tab-dot" /></span>
             </template>
+            <el-form-item label="快捷添加">
+              <div class="quick-add">
+                <el-radio-group v-model="quickKind" size="small">
+                  <el-radio-button value="daily">每天</el-radio-button>
+                  <el-radio-button value="workday">工作日</el-radio-button>
+                  <el-radio-button value="weekly">每周</el-radio-button>
+                  <el-radio-button value="monthly">每月</el-radio-button>
+                  <el-radio-button value="hourly">每小时</el-radio-button>
+                  <el-radio-button value="minutes">每 N 分钟</el-radio-button>
+                </el-radio-group>
+                <div class="quick-controls">
+                  <el-select
+                    v-if="quickKind === 'weekly'"
+                    v-model="quickWeekday"
+                    style="width: 96px"
+                  >
+                    <el-option
+                      v-for="d in weekdayOptions"
+                      :key="d.value"
+                      :label="d.label"
+                      :value="d.value"
+                    />
+                  </el-select>
+                  <el-select v-if="quickKind === 'monthly'" v-model="quickDay" style="width: 112px">
+                    <el-option v-for="d in dayOptions" :key="d" :label="`${d} 号`" :value="d" />
+                  </el-select>
+                  <el-select v-if="quickKind === 'minutes'" v-model="quickEvery" style="width: 122px">
+                    <el-option
+                      v-for="n in everyOptions"
+                      :key="n"
+                      :label="n === 1 ? '每分钟' : `每 ${n} 分钟`"
+                      :value="n"
+                    />
+                  </el-select>
+                  <el-time-picker
+                    v-if="quickNeedsTime"
+                    v-model="quickTime"
+                    format="HH:mm"
+                    value-format="HH:mm"
+                    :clearable="false"
+                    placeholder="09:00"
+                    style="width: 120px"
+                  />
+                  <el-button type="primary" plain @click="applyQuickCron">加入计划</el-button>
+                </div>
+                <div class="quick-preview">
+                  <span>生成</span>
+                  <code class="pb-mono">{{ quickCron }}</code>
+                  <span class="quick-summary">{{ quickSummary }}</span>
+                </div>
+                <div v-if="quickHint" class="quick-hint">{{ quickHint }}</div>
+                <div class="field-hint">
+                  选好频率和时间，点「加入计划」就会生成 cron；「工作日 + 周末」两种作息就再选一次加入。
+                </div>
+              </div>
+            </el-form-item>
             <el-form-item label="cron" required>
               <div class="cron-rows">
                 <div v-for="(_, index) in cronRows" :key="index" class="cron-row-wrap">
@@ -354,22 +410,10 @@
                   + 添加一条（最多 {{ MAX_CRONS }} 条，触发取最近的一次）
                 </el-button>
               </div>
-              <div class="presets">
-                <span class="presets-label">快捷添加：</span>
-                <el-button
-                  v-for="preset in cronPresets"
-                  :key="preset.cron"
-                  size="small"
-                  @click="appendCron(preset.cron)"
-                >
-                  {{ preset.label }}
-                </el-button>
-              </div>
               <div class="hint">
                 每行一条，需要 6 段（秒 分 时 日 月 周），Spring 不认 5 段 unix cron。
                 秒字段必须写 0：扫描每 15 秒一轮、同一分钟只投一条，秒级规则会被并成每分钟一条。
-                同时写「工作日 09:00」和「周末 12:00」就是一条任务两种作息。
-                每条的下次触发点一次「预览」就会标在对应行上
+                上面快捷添加已经替你写好，这里适合直接改或粘贴；每条的下次触发点「预览」会标在对应行上
               </div>
             </el-form-item>
             <el-form-item label="时区">
@@ -422,7 +466,10 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button :loading="previewLoading" @click="handlePreview">预览</el-button>
+          <div>
+            <el-button :loading="previewLoading" @click="handlePreview">预览</el-button>
+            <el-button :loading="testing" @click="handlePushTest">推送测试</el-button>
+          </div>
           <div>
             <el-button @click="requestCloseDialog">取消</el-button>
             <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
@@ -494,7 +541,8 @@ import {
   setScheduledTaskEnabled,
   runScheduledTask,
   deleteScheduledTask,
-  previewScheduledTask
+  previewScheduledTask,
+  testScheduledTask
 } from '@/api/scheduledTasks'
 import type { ScheduledTaskInput, ScheduledTaskPreview } from '@/api/scheduledTasks'
 import { getChannels } from '@/api/channels'
@@ -523,6 +571,7 @@ const formTab = ref<FormTab>('basic')
 const jsonPanel = ref<string[]>([])
 const previewVisible = ref(false)
 const previewLoading = ref(false)
+const testing = ref(false)
 const preview = ref<ScheduledTaskPreview | null>(null)
 
 /**
@@ -567,6 +616,86 @@ watch([cronRows, () => form.value.timezone], () => {
   cronNextFires.value = {}
 }, { deep: true })
 
+type QuickKind = 'daily' | 'workday' | 'weekly' | 'monthly' | 'hourly' | 'minutes'
+const quickKind = ref<QuickKind>('daily')
+const quickTime = ref('09:00')
+/** 周一 = 1 … 周六 = 6，周日 = 0：Spring cron 的 0/7 都是周日，这里统一写 0。 */
+const quickWeekday = ref(1)
+const quickDay = ref(1)
+const quickEvery = ref(5)
+
+const weekdayOptions = [
+  { value: 1, label: '周一' },
+  { value: 2, label: '周二' },
+  { value: 3, label: '周三' },
+  { value: 4, label: '周四' },
+  { value: 5, label: '周五' },
+  { value: 6, label: '周六' },
+  { value: 0, label: '周日' }
+]
+const dayOptions = Array.from({ length: 31 }, (_, i) => i + 1)
+const everyOptions = [1, 5, 10, 15, 20, 30]
+
+const quickNeedsTime = computed(() => quickKind.value !== 'hourly' && quickKind.value !== 'minutes')
+
+function pad2(n: number) {
+  return String(n).padStart(2, '0')
+}
+
+const quickClock = computed(() => {
+  const [h, m] = (quickTime.value || '09:00').split(':').map(v => Number.parseInt(v, 10))
+  return {
+    h: Number.isFinite(h) && h >= 0 && h <= 23 ? h : 9,
+    m: Number.isFinite(m) && m >= 0 && m <= 59 ? m : 0
+  }
+})
+
+const quickCron = computed(() => {
+  const { h, m } = quickClock.value
+  switch (quickKind.value) {
+    case 'daily':
+      return `0 ${m} ${h} * * *`
+    case 'workday':
+      return `0 ${m} ${h} * * 1-5`
+    case 'weekly':
+      return `0 ${m} ${h} * * ${quickWeekday.value}`
+    case 'monthly':
+      return `0 ${m} ${h} ${quickDay.value} * *`
+    case 'hourly':
+      return '0 0 * * * *'
+    case 'minutes':
+      return quickEvery.value === 1 ? '0 * * * * *' : `0 */${quickEvery.value} * * * *`
+  }
+})
+
+const quickSummary = computed(() => {
+  const time = `${pad2(quickClock.value.h)}:${pad2(quickClock.value.m)}`
+  switch (quickKind.value) {
+    case 'daily':
+      return `每天 ${time}`
+    case 'workday':
+      return `工作日 ${time}`
+    case 'weekly':
+      return `每周${(weekdayOptions.find(d => d.value === quickWeekday.value)?.label || '周一').slice(1)} ${time}`
+    case 'monthly':
+      return `每月 ${quickDay.value} 号 ${time}`
+    case 'hourly':
+      return '每小时整点'
+    case 'minutes':
+      return quickEvery.value === 1 ? '每分钟' : `每 ${quickEvery.value} 分钟`
+  }
+})
+
+const quickHint = computed(() => {
+  if (quickKind.value === 'monthly' && quickDay.value > 28) {
+    return '29–31 号在短月会跳过，例如 2 月没有 31 号'
+  }
+  if (quickKind.value === 'minutes' && quickEvery.value === 1) {
+    return '每分钟都发一条；正文长、频道多时要留意限流'
+  }
+  return ''
+})
+
 /** 列表里多行 cron 只露第一条 + 条数，完整内容走 tooltip。 */
 function isMultiCron(expr: string) {
   return (expr || '').split(/\r?\n/).filter(line => line.trim()).length > 1
@@ -590,22 +719,33 @@ function removeCronRow(index: number) {
   }
 }
 
-/** 预设是"加一条"而不是"替换"：工作日 + 周末这种组合就是点两次出来的。 */
-function appendCron(cron: string) {
-  const existing = cronRows.value.map(line => line.trim()).filter(Boolean)
-  if (existing.includes(cron)) {
-    ElMessage.info('这条规则已经有了')
+/**
+ * 快捷添加：用"频率 + 时间"拼出 cron，不想碰表达式的用户选两下就能排好。
+ * 默认那条 09:00 还没动过时直接替换，避免新建任务一上来就多出两条重复规则；
+ * 已有自定义规则时按"再加一条"处理，工作日 + 周末这种组合就是点两次出来的。
+ */
+function applyQuickCron() {
+  const cron = quickCron.value
+  const rows = cronRows.value.map(line => line.trim()).filter(Boolean)
+  if (rows.length === 1 && rows[0] === DEFAULT_CRON) {
+    cronRows.value = [cron]
+    ElMessage.success(`计划已设为「${quickSummary.value}」`)
     return
   }
-  if (cronRows.value.length === 1 && !cronRows.value[0].trim()) {
-    cronRows.value[0] = cron
+  if (rows.includes(cron)) {
+    ElMessage.info('这条规则已经在计划里了')
     return
   }
   if (cronRows.value.length >= MAX_CRONS) {
     ElMessage.warning(`最多 ${MAX_CRONS} 条 cron`)
     return
   }
-  cronRows.value.push(cron)
+  if (cronRows.value.length === 1 && !cronRows.value[0].trim()) {
+    cronRows.value = [cron]
+  } else {
+    cronRows.value.push(cron)
+  }
+  ElMessage.success(`已加入「${quickSummary.value}」`)
 }
 
 /** 提交/预览前把行收口成换行串；空行不算一条。 */
@@ -723,6 +863,30 @@ function validateBeforeSubmit(): boolean {
   return false
 }
 
+/**
+ * 推送测试只关心消息本身：频道、正文、图片、发送者、时区；cron 不参与校验——
+ * 规则没写完也可以先真实发一条看看客户端收到的样子。服务端同样忽略 cron。
+ */
+function validateForPushTest(): boolean {
+  const groups: [FormTab, string[]][] = [
+    ['basic', basicError.value],
+    ['content', contentError.value],
+    ['sender', senderError.value]
+  ]
+  const first = groups.find(([, errors]) => errors.length > 0)
+  if (first) {
+    focusTab(first[0])
+    ElMessage.warning(first[1][0])
+    return false
+  }
+  if (!timezoneValid.value) {
+    focusTab('schedule')
+    ElMessage.warning('时区不合法：请填 IANA 时区名，例如 Asia/Shanghai、UTC')
+    return false
+  }
+  return true
+}
+
 function rowNextFire(cron: string) {
   const at = cronNextFires.value[cron.trim()]
   return at ? formatInZone(at, form.value.timezone || 'Asia/Shanghai') : ''
@@ -792,6 +956,11 @@ function resetDraft() {
   jsonDraft.value = ''
   jsonPanel.value = []
   formTab.value = 'basic'
+  quickKind.value = 'daily'
+  quickTime.value = '09:00'
+  quickWeekday.value = 1
+  quickDay.value = 1
+  quickEvery.value = 5
 }
 
 /** 打开表单那一刻的快照；用户改动过就与它不等，关窗前要再问一句。 */
@@ -934,17 +1103,6 @@ async function applyJson() {
   formTab.value = TAB_OF_KEY[filled[0]] || 'basic'
   jsonPanel.value = []
 }
-
-/** 6 段 cron（秒 分 时 日 月 周）——Spring CronExpression 不认 5 段 unix 写法。 */
-const cronPresets = [
-  { label: '每分钟', cron: '0 * * * * *' },
-  { label: '每 5 分钟', cron: '0 */5 * * * *' },
-  { label: '每小时', cron: '0 0 * * * *' },
-  { label: '每天 09:00', cron: '0 0 9 * * *' },
-  { label: '工作日 09:00', cron: '0 0 9 * * 1-5' },
-  { label: '周末 12:00', cron: '0 0 12 * * 0,6' },
-  { label: '每周一 09:00', cron: '0 0 9 * * 1' }
-]
 
 /** 图片条数上限跟所选频道的 max_images 走，服务端在触发时还会再判一次。 */
 const maxImages = computed(() => {
@@ -1244,6 +1402,43 @@ async function handlePreview() {
   }
 }
 
+/**
+ * 推送测试：按当前表单真实投递一条，不建任务、不影响已有计划。
+ * 先确认一次——这是一条会出现在订阅客户端上的消息，不是本地预览。
+ */
+async function handlePushTest() {
+  if (!(await ensureChannel())) {
+    return
+  }
+  if (!validateForPushTest()) {
+    return
+  }
+  const channel = channels.value.find(c => c.channel_no === form.value.channelNo)
+  const target = `${form.value.channelNo}${channel?.name ? ' · ' + channel.name : ''}`
+  try {
+    await ElMessageBox.confirm(
+      `会立即向频道「${target}」真实发送一条消息，客户端会收到。不建任务，也不影响已有计划。`,
+      '推送测试',
+      { type: 'warning', confirmButtonText: '发送' }
+    )
+  } catch (e) {
+    return
+  }
+  testing.value = true
+  try {
+    const res: any = await testScheduledTask({
+      ...form.value,
+      cronExpr: collectCrons().join('\n'),
+      images: form.value.images.filter(url => url.trim())
+    })
+    ElMessage.success(res?.msg_id ? `已推送，消息 ${res.msg_id}` : '已推送')
+  } catch (e) {
+    await resetIfChannelGone(e)
+  } finally {
+    testing.value = false
+  }
+}
+
 async function handleSave() {
   if (!(await ensureChannel())) {
     return
@@ -1456,17 +1651,46 @@ onMounted(() => {
   color: var(--el-text-color-secondary);
 }
 
-.presets {
+.quick-add {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.quick-add :deep(.el-radio-group) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.quick-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 8px;
 }
 
-.presets-label {
+.quick-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
   font-size: var(--pb-font-label);
   color: var(--el-text-color-secondary);
+}
+
+.quick-preview code {
+  color: var(--el-color-primary);
+}
+
+.quick-summary {
+  color: var(--el-text-color-regular);
+}
+
+.quick-hint {
+  font-size: var(--pb-font-label);
+  line-height: var(--pb-line-label);
+  color: var(--el-color-warning);
 }
 
 .hint {

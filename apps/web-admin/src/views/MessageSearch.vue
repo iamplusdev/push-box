@@ -61,7 +61,7 @@
       <el-table-column prop="msg_type" label="类型" width="90" />
       <el-table-column label="级别" width="80" align="center">
         <template #default="{ row }">
-          <el-tag :type="levelTagType(row.level || '')" size="small">{{ row.level || '-' }}</el-tag>
+          <el-tag :type="levelTagType(row.level || '')" size="small">{{ levelLabel(row.level) || '-' }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="内容" min-width="240">
@@ -87,7 +87,7 @@ import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import { searchMessages, type MessageRow } from '@/api/messages'
-import { formatTime, levelTagType } from '@/utils/format'
+import { formatTime, levelLabel, levelTagType } from '@/utils/format'
 
 const loading = ref(false)
 const searched = ref(false)

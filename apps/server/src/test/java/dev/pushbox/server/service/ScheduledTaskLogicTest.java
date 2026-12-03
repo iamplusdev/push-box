@@ -789,6 +789,43 @@ class ScheduledTaskLogicTest {
     verify(ingest, never()).ingestInternal(any(), any());
   }
 
+  @Test
+  @DisplayName("⑱c 推送测试：按表单载荷真实投递，键独立，不建任务也不碰调度")
+  void testSendDeliversWithoutPersisting() {
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenReturn(new IngestResponse(true, "MSG-TEST",
+        9L, "摘要", "none", 0, "warning"));
+
+    Map<String, Object> res = service.testSend(input("测试正文"));
+
+    ArgumentCaptor<IngestRequest> captor = ArgumentCaptor.forClass(IngestRequest.class);
+    verify(ingest).ingestInternal(any(), captor.capture());
+    assertThat(captor.getValue().msgKey()).startsWith("sched:test:");
+    assertThat(captor.getValue().content()).isEqualTo("测试正文");
+    assertThat(captor.getValue().senderId()).isEqualTo("scheduled");
+    assertThat(res.get("msg_id")).isEqualTo("MSG-TEST");
+    assertThat(res.get("level")).isEqualTo("warning");
+    verify(store, never()).insertScheduledTask(any());
+    verify(store, never()).updateScheduledTask(any());
+    verify(store, never()).claimScheduledTaskSlot(anyString(), anyLong(), anyLong(), anyLong());
+    verify(store, never()).recordScheduledTaskRun(anyString(), anyString(), any(), any(), anyInt(),
+        anyInt(), anyLong());
+  }
+
+  @Test
+  @DisplayName("⑱d 推送测试不看 cron：规则没填完也能先试发，正文仍按同一套校验")
+  void testSendIgnoresCronButValidatesContent() {
+    when(store.findChannel(CHANNEL_NO)).thenReturn(channel());
+    when(ingest.ingestInternal(any(), any())).thenReturn(new IngestResponse(true, "MSG-TEST",
+        9L, "摘要", "none", 0, "info"));
+
+    service.testSend(inputWithCron("not a cron"));
+    verify(ingest).ingestInternal(any(), any());
+
+    assertThatThrownBy(() -> service.testSend(input("   ")))
+        .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.status()).isEqualTo(400));
+  }
+
   // ---------- 连续失败自动暂停 ----------
 
   @Test

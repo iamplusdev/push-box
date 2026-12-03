@@ -62,6 +62,15 @@ export function previewScheduledTask(payload: ScheduledTaskInput) {
   })
 }
 
+/** 推送测试：按当前表单载荷真实发一条，不建任务、不走定时。 */
+export function testScheduledTask(payload: ScheduledTaskInput) {
+  return request({
+    url: '/admin/scheduled-tasks/test',
+    method: 'POST',
+    data: payload
+  })
+}
+
 export interface ScheduledTaskPreview {
   /** 规范化后的 IANA 时区名（留空时是服务端的默认时区）。 */
   timezone: string

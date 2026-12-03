@@ -208,6 +208,28 @@ public class ScheduledTaskService {
     return out;
   }
 
+  /**
+   * 表单里的「推送测试」：按当前填写的载荷真实投递一条，不建任务、不碰任何调度状态。
+   *
+   * <p>只测消息本身，所以 cron 不参与校验——规则还没填完也不该挡住试发；
+   * 正文长度、图片、头像、时区这些会影响最终消息的字段仍走与建任务同一套 {@link #validate}。
+   * 每次点击用独立 msg_key，连续点两次不会因为同一分钟被幂等吞掉。
+   */
+  public Map<String, Object> testSend(TaskInput input) {
+    Row channel = requireChannel(input.channelNo());
+    ZoneId zone = zoneOf(input.timezone());
+    long now = System.currentTimeMillis();
+    validate(channel, input, zone, now, now);
+    Row task = rowFromInput(input, channel, zone);
+    String key = MSG_KEY_PREFIX + "test:" + Ulid.next();
+    IngestResponse response = ingest.ingestInternal(channel,
+        requestFor(task, channel, zone, now, now, key));
+    Map<String, Object> out = new LinkedHashMap<>();
+    out.put("msg_id", response.id());
+    out.put("level", response.level());
+    return out;
+  }
+
   // ---------- 调度 ----------
 
   @Scheduled(initialDelayString = "${pb.scheduled.sweep-initial-delay:20s}",
@@ -536,8 +558,23 @@ public class ScheduledTaskService {
     // 按行归一化后落库：空行与 CRLF 不进库，否则列表里显示的是"带着一片空白的 cron"
     String cron = String.join("\n", splitCrons(input.cronExpr()));
     parseCrons(cron);
-    Row row = new Row();
+    Row row = rowFromInput(input, channel, zone);
     row.set("task_id", taskId);
+    row.set("cron_expr", cron);
+    row.set("enabled", input.enabled() == null || input.enabled() == 1 ? 1 : 0);
+    row.set("next_fire_at", nextFireAt);
+    row.set("created_at", now);
+    row.set("updated_at", now);
+    return row;
+  }
+
+  /**
+   * 表单字段 → 任务行。调度字段（task_id / cron / enabled / next_fire_at / 时间戳）由
+   * {@link #toRow} 补，「推送测试」也走这里：测试投递读的字段必须与落库后的任务完全一致，
+   * 否则试出来对、到点发出去又是另一条消息。
+   */
+  private Row rowFromInput(TaskInput input, Row channel, ZoneId zone) {
+    Row row = new Row();
     row.set("group_id", channel.getString("group_id"));
     row.set("channel_no", channel.getString("channel_no"));
     row.set("name", clamp(input.name(), 64));
@@ -553,12 +590,7 @@ public class ScheduledTaskService {
     row.set("sender_avatar", blankToNull(input.senderAvatar()));
     row.set("images_json", input.images() == null || input.images().isEmpty() ? null
         : Json.write(input.images()));
-    row.set("cron_expr", cron);
     row.set("timezone", zone.getId());
-    row.set("enabled", input.enabled() == null || input.enabled() == 1 ? 1 : 0);
-    row.set("next_fire_at", nextFireAt);
-    row.set("created_at", now);
-    row.set("updated_at", now);
     return row;
   }
 

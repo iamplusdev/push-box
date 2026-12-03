@@ -37,14 +37,37 @@ test('级别在界面上只露中文档位，wire 值留在提交层', () => {
   assert.match(util, /error: '错误'/)
 })
 
-test('秒级 cron 在保存/预览前被拦下，每分钟预设落在整分钟', () => {
+test('快捷添加按频率生成 cron，整分钟、秒字段恒为 0', () => {
   const text = page()
-  // 预设本身必须是整分钟触发；* * * * * * 会被 msg_key 并成每分钟一条，看着像每 15 秒
-  assert.match(text, /\{ label: '每分钟', cron: '0 \* \* \* \* \*' \}/)
+  // 新建任务那条默认 0 0 9 * * * 还没动过时直接替换，避免一键加出两条重复规则
+  assert.match(text, /function applyQuickCron\(\)/)
+  assert.match(text, /rows\[0\] === DEFAULT_CRON/)
+  // 六种频率各生成一条，秒字段恒为 0：* * * * * * 会被 msg_key 并成每分钟一条，看着像每 15 秒
+  assert.match(text, /return `0 \$\{m\} \$\{h\} \* \* \*`/)
+  assert.match(text, /return `0 \$\{m\} \$\{h\} \* \* 1-5`/)
+  assert.match(text, /return `0 \$\{m\} \$\{h\} \* \* \$\{quickWeekday\.value\}`/)
+  assert.match(text, /return `0 \$\{m\} \$\{h\} \$\{quickDay\.value\} \* \*`/)
+  assert.match(text, /return '0 0 \* \* \* \*'/)
+  assert.match(text, /quickEvery\.value === 1 \? '0 \* \* \* \* \*' : `0 \*\/\$\{quickEvery\.value\} \* \* \* \*`/)
+  // 人手写进来的秒级规则仍在保存/预览前被拦下
   assert.match(text, /function cronLineError\(line: string\)/)
   assert.match(text, /parts\[0\] !== '0'/)
   // 预览与保存两条路都走同一个校验入口（定义 1 处 + 调用 2 处）
   assert.equal((text.match(/validateBeforeSubmit\(\)/g) || []).length, 3)
+})
+
+test('推送测试按表单真实发送，不建任务、不拦 cron', () => {
+  const text = page()
+  assert.match(text, /testScheduledTask\(/)
+  assert.match(text, /function handlePushTest\(\)/)
+  assert.match(text, />推送测试<\/el-button>/)
+  assert.match(text, /真实发送一条消息/)
+  const api = read('src', 'api', 'scheduledTasks.ts')
+  assert.match(api, /\/admin\/scheduled-tasks\/test/)
+  // 推送测试的校验不看 scheduleError：cron 没填完也能先试发，服务端同样忽略 cron
+  const body = (text.match(/function validateForPushTest\(\)[\s\S]*?\n\}/) || [''])[0]
+  assert.ok(body, 'validateForPushTest 没有了')
+  assert.doesNotMatch(body, /scheduleError/)
 })
 
 test('四组校验前移：Tab 红点、行内红字、时区预验', () => {
@@ -102,8 +125,8 @@ test('预览带图片与截断后级别；空态有 CTA；可按下次触发排�
   assert.match(text, /previewImages\.length/)
   assert.match(text, /channel_no === form\.value\.channelNo/)
   assert.match(text, /levelCapped/)
-  assert.match(text, /新建第一个任务/)
-  assert.match(text, /:description="tasks\.length === 0 \? '暂无定时推送任务' : '没有符合筛选的任务'"/)
+  assert.match(text, /新建第一条定时任务/)
+  assert.match(text, /:description="tasks\.length === 0 \? '暂无定时任务' : '没有符合筛选的定时任务'"/)
   assert.match(text, /value="next"/)
   assert.match(text, /untilText\(row\.next_fire_at\)/)
 })

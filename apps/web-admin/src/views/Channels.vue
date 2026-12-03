@@ -1,6 +1,6 @@
 <template>
   <div>
-    <PageHeader title="频道管理" description="频道是消息的入口：第三方凭频道号与密钥投递，接入的设备接收。">
+    <PageHeader title="频道管理" description="频道是消息的入口：第三方凭频道号与密钥投递，加入的设备接收。">
       <template #actions>
         <el-input
           v-model="keyword"
@@ -32,7 +32,7 @@
       </el-table-column>
       <el-table-column label="级别上限" width="100" align="center">
         <template #default="{ row }">
-          <el-tag :type="levelTagType(row.max_level)" size="small">{{ row.max_level }}</el-tag>
+          <el-tag :type="levelTagType(row.max_level)" size="small">{{ levelLabel(row.max_level) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="max_images" label="图片上限" width="90" align="center" />
@@ -81,7 +81,7 @@ import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { getChannels, deleteChannel } from '@/api/channels'
 import type { Channel } from '@/api/types'
-import { formatTime, levelTagType } from '@/utils/format'
+import { formatTime, levelLabel, levelTagType } from '@/utils/format'
 
 const PAGE_SIZE = 20
 

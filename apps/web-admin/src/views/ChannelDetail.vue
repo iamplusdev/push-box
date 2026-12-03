@@ -1,6 +1,6 @@
 <template>
   <div v-loading="loading">
-    <PageHeader title="频道详情" description="这一条频道的治理参数与接入设备。">
+    <PageHeader title="频道详情" description="这一条频道的治理参数与已加入的设备。">
       <template #actions>
         <el-button @click="$router.back()">返回</el-button>
       </template>
@@ -17,7 +17,7 @@
       <el-descriptions-item label="所属空间"><span class="pb-mono">{{ channel.group_id }}</span></el-descriptions-item>
       <el-descriptions-item label="创建时间"><span class="pb-mono">{{ formatTime(channel.created_at) }}</span></el-descriptions-item>
       <el-descriptions-item label="级别上限">
-        <el-tag :type="levelTagType(channel.max_level)" size="small">{{ channel.max_level }}</el-tag>
+        <el-tag :type="levelTagType(channel.max_level)" size="small">{{ levelLabel(channel.max_level) }}</el-tag>
       </el-descriptions-item>
       <el-descriptions-item label="图片上限">{{ channel.max_images }}</el-descriptions-item>
       <el-descriptions-item label="限速（条/分）">{{ channel.rate_limit }}</el-descriptions-item>
@@ -33,7 +33,7 @@
       <el-descriptions-item label="每日字节额度">{{ formatBytes(channel.daily_bytes_limit, true) }}</el-descriptions-item>
     </el-descriptions>
 
-    <h3 class="section-title">接入设备</h3>
+    <h3 class="section-title">已加入设备</h3>
     <el-table :data="devices" stripe border style="width: 100%">
       <el-table-column label="设备 ID" min-width="260">
         <template #default="{ row }">
@@ -51,7 +51,7 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty description="暂无设备接入" />
+        <el-empty description="暂无设备加入" />
       </template>
     </el-table>
   </div>
@@ -64,7 +64,7 @@ import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { getChannelDetail } from '@/api/channels'
 import type { Channel, Device } from '@/api/types'
-import { formatTime, formatBytes, formatQuota, formatFlag, levelTagType } from '@/utils/format'
+import { formatTime, formatBytes, formatQuota, formatFlag, levelLabel, levelTagType } from '@/utils/format'
 
 const route = useRoute()
 const loading = ref(false)
