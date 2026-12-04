@@ -401,13 +401,20 @@ internal fun ConversationRowView(row: ConversationRow, onOpen: () -> Unit, onLon
                 // 整行是合并语义节点，不加说明读屏只会念一个"3"；这里报真实条数，
                 // 界面上那个"99+"只是排版上的省略
                 val spoken = stringResource(R.string.conv_unread_count, row.unreadCount)
-                Box(Modifier.background(colors.unreadBadge, RoundedCornerShape(9.dp))
+                Box(Modifier.background(colors.unreadBadge, CircleShape)
                     .padding(horizontal = 6.dp, vertical = 1.dp)
                     .semantics { contentDescription = spoken }) {
                     Text(if (row.unreadCount > 99) "99+" else row.unreadCount.toString(),
                         color = Color.White, style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+        // 长按之外再给一个看得见的入口：置顶/免打扰这类操作不摆出来，新用户不会知道要长按
+        IconButton(onClick = onLong, modifier = Modifier.size(36.dp).padding(start = 4.dp)) {
+            Icon(Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.conv_more_actions),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp))
         }
     }
 }

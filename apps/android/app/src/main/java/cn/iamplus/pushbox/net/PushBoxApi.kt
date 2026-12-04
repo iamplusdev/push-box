@@ -231,46 +231,6 @@ class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) 
      * §5.2 设备列表（D26 上限 5 台）：GET /api/v1/devices 直接密封一个 DeviceView 数组，
      * 字段是 snake_case（device_id/created_at/last_seen_at/revoked_at/current）。
      */
-    /** §7.4 服务端全文搜索命中：只回片段与定位信息，正文仍走本地缓存/历史。 */
-    data class SearchHit(val msgId: String, val seq: Long, val channelNo: String,
-        val senderId: String, val senderName: String, val type: String, val title: String?,
-        val snippet: String, val level: String, val mediaStatus: String?, val createdAt: Long)
-
-    /**
-     * §7.4/§5.2 D19 GET /api/v1/search：正文不进本机缓存的历史由服务端用 ngram/LIKE 召回命中片段。
-     * query 参数顺序固定为 q, channel_no, sender_id, since, limit，每个值都要百分号编码 ——
-     * 签名 canonical 覆盖的是原始 query 串，与最终发出的必须逐字节一致，所以先编码再拼，
-     * 不能把空格/中文原样塞进去（OkHttp 会二次规范化导致验签失败）。
-     */
-    suspend fun search(identity: Identity, q: String, channelNo: String? = null,
-        senderId: String? = null, limit: Int = 50): List<SearchHit> {
-        val parts = buildList {
-            add("q=" + urlEncode(q))
-            if (!channelNo.isNullOrEmpty()) add("channel_no=" + urlEncode(channelNo))
-            if (!senderId.isNullOrEmpty()) add("sender_id=" + urlEncode(senderId))
-            add("since=0")
-            add("limit=$limit")
-        }
-        val node = exchange("/api/v1/search", parts.joinToString("&"), identity,
-            identity.encPrivate, ByteArray(0), "GET")
-        return node.path("results").mapNotNull { n ->
-            if (!n.isObject) return@mapNotNull null
-            SearchHit(
-                msgId = n.path("id").asText(),
-                seq = n.path("seq").asLong(),
-                channelNo = n.path("channel_no").asText(),
-                senderId = n.path("sender_id").asText(),
-                senderName = n.path("sender_name").asText(""),
-                type = n.path("type").asText("text"),
-                title = n.path("title").asText(null),
-                snippet = n.path("snippet").asText(""),
-                level = n.path("level").asText("info"),
-                mediaStatus = n.path("media_status").asText(null),
-                createdAt = n.path("created_at").asLong(),
-            )
-        }
-    }
-
     /** RFC 3986 查询段编码：只保留 unreserved，其余按 UTF-8 百分号编码（大写十六进制）。 */
     private fun urlEncode(value: String): String = buildString {
         for (b in value.toByteArray(Charsets.UTF_8)) {

@@ -1,8 +1,10 @@
 package cn.iamplus.pushbox.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -15,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** §9.1 里那些没有 Material3 归属的 token：页面底、气泡、栏底、分割线、级别色条、离线态。 */
@@ -150,6 +153,19 @@ private val DarkScheme = darkColorScheme(
  *
  * display 三档在 §9.2 里没有对应层级，压到 H1：基线 57sp 的 displayLarge 一出现就会糊满一屏。
  */
+/**
+ * §9.1 的圆角三档：控件 8 / 卡片 12 / 页面级容器 16。
+ * 以前各处自己写 4、6、9、50，同一屏里卡片和输入框的圆角对不上；收进 MaterialTheme.shapes 之后
+ * Card / Surface 默认就落在中档，代码里再出现裸的 RoundedCornerShape(数字) 就是新的一处漂移。
+ */
+internal val PushBoxShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(16.dp),
+)
+
 internal val PushBoxTypography = Typography(
     displayLarge = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
     displayMedium = TextStyle(fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
@@ -189,6 +205,7 @@ fun PushBoxTheme(
     MaterialTheme(
         colorScheme = colors,
         typography = PushBoxTypography,
+        shapes = PushBoxShapes,
         content = {
             CompositionLocalProvider(
                 LocalPushBoxColors provides

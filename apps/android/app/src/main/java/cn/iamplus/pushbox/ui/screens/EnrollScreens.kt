@@ -138,7 +138,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -233,7 +232,11 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
 
     Scaffold(topBar = {
         PushBoxTopBar(centerTitle = true, title = {
-            Text(stringResource(R.string.enroll_title),
+            Text(stringResource(when (intent) {
+                null -> R.string.enroll_title
+                EnrollIntent.CREATE -> R.string.enroll_step_create
+                EnrollIntent.JOIN -> R.string.enroll_step_join
+            }),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface)
         })
@@ -271,21 +274,16 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 else -> {
-                    Text(stringResource(
-                        if (target == EnrollIntent.CREATE) R.string.enroll_create
-                        else R.string.enroll_join),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface)
-
-                    SettingsSection(stringResource(R.string.enroll_device_name)) {
-                        OutlinedTextField(
-                            value = deviceName, onValueChange = { vm.deviceName.value = it },
-                            label = { Text(stringResource(R.string.enroll_device_name)) },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    }
+                    OutlinedTextField(
+                        value = deviceName, onValueChange = { vm.deviceName.value = it },
+                        label = { Text(stringResource(R.string.enroll_device_name)) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true)
 
                     if (target == EnrollIntent.JOIN) {
-                        SettingsSection(stringResource(R.string.enroll_recovery_code)) {
+                        // 输入框自己已有描边，再套一张灰卡片就是"双层容器"：圆角对不上、边线也重影。
+                        // 直接落在页面底色上，组内间距与上面设备名保持一致
+                        Column(Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             OutlinedTextField(
                                 value = recoveryCode, onValueChange = { vm.recoveryCode.value = it },
                                 label = { Text(stringResource(R.string.enroll_recovery_code)) },
@@ -310,14 +308,23 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { vm.advancedOpen.value = !advancedOpen }) {
-                        Text(stringResource(R.string.enroll_advanced))
+                        Text(stringResource(
+                            if (advancedOpen) R.string.enroll_advanced_collapse
+                            else R.string.enroll_advanced))
                     }
-                    Text(stringResource(R.string.enroll_advanced_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!advancedOpen) {
+                        Text(stringResource(R.string.enroll_advanced_hint),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
 
                     if (advancedOpen) {
-                        SettingsSection(stringResource(R.string.enroll_server)) {
+                        // 同理：这一组全是描边输入框，不再包一层卡片，只留组名 + 字段
+                        Column(Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.enroll_server),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                             // HTTPS 开关：拨一下就立刻反映到下面那条 URL 上（PC 的接入框同一口径）
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(stringResource(R.string.enroll_use_https),
@@ -401,7 +408,7 @@ internal fun EnrollScreen(app: App, onDone: () -> Unit) {
 internal fun EnrollErrorCard(text: String) {
     val colors = LocalPushBoxColors.current
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-        .clip(RoundedCornerShape(8.dp))
+        .clip(MaterialTheme.shapes.small)
         .background(MaterialTheme.colorScheme.surfaceVariant)) {
         Box(Modifier.width(3.dp).fillMaxHeight().background(colors.levelError))
         Text(text, style = MaterialTheme.typography.bodyMedium,

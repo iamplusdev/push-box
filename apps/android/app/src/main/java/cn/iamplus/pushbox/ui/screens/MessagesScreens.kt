@@ -131,13 +131,13 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -147,14 +147,17 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.drawBehind
@@ -177,6 +180,7 @@ import cn.iamplus.pushbox.ui.bubbleTimeLabel
 import cn.iamplus.pushbox.ui.dateSectionLabel
 import cn.iamplus.pushbox.ui.dateTimeLabel
 import cn.iamplus.pushbox.ui.dayKey
+import cn.iamplus.pushbox.ui.dayFilterLabel
 import cn.iamplus.pushbox.ui.listTimeLabel
 import cn.iamplus.pushbox.ui.rememberMediaSaver
 import cn.iamplus.pushbox.push.PushService
@@ -383,7 +387,7 @@ internal fun RenameDialog(row: ConversationRow, onDismiss: () -> Unit, onSave: (
         })
 }
 
-/** 详情页目标：会话 + 可选"要定位到哪条"（从搜索结果点进来时带上）。 */
+/** 详情页目标：会话 + 可选"要定位到哪条"（外部深链带进来的消息 id）。 */
 internal data class ConversationTarget(val conversation: ConversationRow,
     val focusMsgId: String? = null)
 
@@ -410,25 +414,21 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
     val scope = rememberCoroutineScope()
     // §7.4：对话页不做"全部/未读/已读"筛选（与 PC 同步删掉）。进这一屏本来就会整条标已读，
     // 筛选按钮点下去只会把刚刚还看得见的内容变没，没有读者。
-    // §7.4 会话内搜索：输入先防抖再进 Room 的查询参数，
-    // 每敲一个字就重查一次全表在慢机上会把列表打字卡住。
-    // 关键词与搜索条开合要过旋转：正在搜的时候转一下屏，结果和输入框一起没了等于白敲。
-    // 键用会话的两把 id，换会话才重置；`query` 是防抖后的派生物，跟着 rawQuery 重算即可。
-    var searchOpen by rememberSaveable(conversation.channelNo, conversation.senderId) {
-        mutableStateOf(false)
+    // §7.4 会话内不再做关键词搜索：只按"发送日期"看某一天，切日期的查询在 ViewModel 里。
+    // 日期要过旋转：选了一天、转一下屏就回到全量时间线，等于白选。
+    var filterDay by rememberSaveable(conversation.channelNo, conversation.senderId) {
+        mutableStateOf<Long?>(null)
     }
-    var rawQuery by rememberSaveable(conversation.channelNo, conversation.senderId) {
-        mutableStateOf("")
-    }
+    var pickingDay by remember { mutableStateOf(false) }
     val vm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
     val fetching by vm.fetching.collectAsState()
     val hasOlder by vm.hasOlder.collectAsState()
     val loadingEarlier by vm.loadingEarlier.collectAsState()
     // 外层 key 隔离会话，冷流只在详情可见时订阅，不为每个打开过的会话保留 ViewModel。
     val result by remember(vm) {
-        vm.messages(conversation.channelNo, conversation.senderId, snapshotFlow { rawQuery })
+        vm.messages(conversation.channelNo, conversation.senderId, snapshotFlow { filterDay })
     }.collectAsState(initial = ConversationMessages())
-    val query = result.query
+    val dayFilter = result.filterDay
     val rowsState = result.rows
     val rows = rowsState.orEmpty()
 
@@ -452,9 +452,9 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
     val listState = rememberLazyListState()
     // 接近顶部就自动补一页：加载入口本身就是列表第一项，能看到它说明人已经在翻旧账了。
     // 只认"滚动进行中"这一个条件：大屏上整段历史一屏装得下时，光看下标会一页接一页
-    // 把全部历史拉完；搜索态没有"更早"这一说，直接不跑。
-    LaunchedEffect(listState, query) {
-        if (query != null) return@LaunchedEffect
+    // 把全部历史拉完；按日期看的是单日切片，没有"更早"这一说，直接不跑。
+    LaunchedEffect(listState, dayFilter) {
+        if (dayFilter != null) return@LaunchedEffect
         snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collect { (scrolling, index) ->
@@ -463,25 +463,9 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
     }
     var selected by remember { mutableStateOf<MessageRow?>(null) }
     var highlightId by remember { mutableStateOf<String?>(null) }
-    // 从搜索结果点进来要落在命中那条上：定位完成前先把"滚到最新"按住，否则两个效果互相拽。
+    // 从外部带一条消息进来时要落在它上面：定位完成前先把"滚到最新"按住，否则两个效果互相拽。
     // 命中项只存在于服务端（本机没缓存正文）时这里找不到，退回页尾——那一条点开仍能看摘要。
     var awaitingFocus by remember(focusMsgId) { mutableStateOf(focusMsgId != null) }
-    // 会话内搜索点中一条命中：先退出筛选，等未筛选的那一帧回来再定位——
-    // 筛选列表里的下标与全量列表不是一回事，直接拿它 scrollToItem 会落到别的消息上。
-    var pendingFocus by remember { mutableStateOf<String?>(null) }
-    // 键只挂 rowsState：定位完要把 pendingFocus 清掉，若它也当键，清空会取消
-    // 这个协程里后半段"延时后取消高亮"，高亮就再也褪不掉了。
-    LaunchedEffect(rowsState) {
-        val target = pendingFocus ?: return@LaunchedEffect
-        if (query != null || rowsState == null) return@LaunchedEffect
-        val index = rows.indexOfFirst { it.msgId == target }
-        if (index < 0) return@LaunchedEffect
-        pendingFocus = null
-        listState.scrollToItem(index)
-        highlightId = target
-        delay(FOCUS_HIGHLIGHT_MILLIS)
-        highlightId = null
-    }
     LaunchedEffect(awaitingFocus, rows) {
         val target = focusMsgId ?: return@LaunchedEffect
         if (!awaitingFocus) return@LaunchedEffect
@@ -515,10 +499,18 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
     // 不是新消息——否则每点一次"查看更早"都会冒出"N 条新消息"的胶囊。
     var lastFirstId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(nearBottom) { if (nearBottom) unseen = 0 }
-    LaunchedEffect(rows.size, awaitingFocus, pendingFocus) {
-        // 正在定位（外部命中或退出筛选）时不抢滚动，也不把这批长度变化算成"新消息"：
+    // 切到某个日期 / 退出日期后，整批行会一次性换掉：重新落位到那一页的末尾，
+    // 并且把"之前见过哪些行"的计数清零，免得两批不同的消息被当成"新来了几条"。
+    LaunchedEffect(dayFilter) {
+        placed = false
+        lastCount = 0
+        lastFirstId = null
+        unseen = 0
+    }
+    LaunchedEffect(rows.size, awaitingFocus, dayFilter) {
+        // 正在定位外部带进来的那条时不抢滚动，也不把这批长度变化算成"新消息"：
         // 跟着把 lastCount 对齐，否则定位结束后 grew 会是整条会话的长度，白白冒一个胶囊。
-        if (awaitingFocus || pendingFocus != null) {
+        if (awaitingFocus) {
             lastCount = rows.size
             return@LaunchedEffect
         }
@@ -566,34 +558,21 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                 }
             },
             actions = {
-                // 只有一个动作就不套一层菜单：放大镜直接开搜索条，少一次点击也少一个"点开发现只有一项"。
-                IconButton(onClick = { searchOpen = true }) {
-                    Icon(Icons.Filled.Search, contentDescription =
-                    stringResource(R.string.conv_search_entry))
+                // 只有一个动作：按日期看历史。不设输入框，选完就是筛选态，顶栏下方会挂一条可清除的日期条。
+                IconButton(onClick = { pickingDay = true }) {
+                    Icon(Icons.Filled.DateRange, contentDescription =
+                    stringResource(R.string.conv_date_entry))
                 }
             })
     }) { inset ->
         Column(Modifier.fillMaxSize().padding(inset)) {
-            if (searchOpen) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = rawQuery, onValueChange = { rawQuery = it },
-                        placeholder = { Text(stringResource(R.string.conv_search_hint)) },
-                        singleLine = true, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { searchOpen = false; rawQuery = "" }) {
-                        Text(stringResource(R.string.conv_search_close))
-                    }
-                }
-            }
-            if (query != null && rowsState != null) {
-                // 会话内搜索态：点一条就退出，免得用户找不到出口。
-                // 24dp 是原来的一行，手指点不中；抬到 Material 的 48dp 最小触控高，底色本身照旧。
+            if (dayFilter != null && rowsState != null) {
+                // 日期筛选态：一条就够，点它回到全量时间线，不必再开一次日历。
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { rawQuery = "" }
+                    .clickable { filterDay = null }
                     .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.conv_search_hits, rows.size),
+                    Text(stringResource(R.string.conv_date_hits, dayFilterLabel(dayFilter), rows.size),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -606,9 +585,9 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                 // 再劝人"选择一个会话开始聊天"就是句错话
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     EmptyState(Icons.Default.ChatBubbleOutline,
-                        stringResource(if (query != null) R.string.conv_search_none
+                        stringResource(if (dayFilter != null) R.string.conv_date_none
                             else R.string.empty_messages),
-                        stringResource(if (query != null) R.string.conv_search_none_hint
+                        stringResource(if (dayFilter != null) R.string.conv_date_none_hint
                             else R.string.empty_messages_hint))
                 }
             } else {
@@ -622,8 +601,8 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // 首屏只是最近一页：更早的历史按需再读，打开长会话不再把整段搬进内存。
-                        // 搜索时不显示——搜索本来就落在全量历史上，没有"更早"这一说。
-                        if (query == null && hasOlder) {
+                        // 按日期看的是单日切片，没有"更早"这一说，不显示这个入口。
+                        if (dayFilter == null && hasOlder) {
                             item(key = "load-earlier") {
                                 Box(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                                     contentAlignment = Alignment.Center) {
@@ -650,15 +629,7 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                             MessageBubble(row, conversation.displayName, showTime = showTime,
                                 highlighted = highlightId == row.msgId,
                                 fetching = row.msgId in fetching,
-                                onFetchFulltext = { vm.fetchFulltext(row.msgId) },
-                                onClick = if (query == null) null else {
-                                    {
-                                        // 先关筛选；定位交给 pendingFocus，等全量那一帧回来再滚
-                                        pendingFocus = row.msgId
-                                        searchOpen = false
-                                        rawQuery = ""
-                                    }
-                                }) { selected = row }
+                                onFetchFulltext = { vm.fetchFulltext(row.msgId) }) { selected = row }
                         }
                     }
                     // 人在上面读历史时，新消息只在底部报个数，不抢滚动位置
@@ -666,7 +637,7 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
                         Box(
                             Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(50))
+                                .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                                 .clickable {
                                     unseen = 0
@@ -685,6 +656,17 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
         }
     }
 
+    if (pickingDay) {
+        // DatePicker 记的是 UTC 午夜；没筛过就以"本机今天"为初值打开，避免时区差让日历先落在昨天。
+        DayPickerDialog(
+            initialMillis = utcMillisOfDay(dayFilter ?: LocalDate.now().toEpochDay()),
+            onDismiss = { pickingDay = false },
+            onPick = { millis ->
+                filterDay = Math.floorDiv(millis, DAY_MILLIS)
+                pickingDay = false
+            })
+    }
+
     // 保存的协程作用域留在这一层：动作面板一关就销毁，提示与「查看」会跟着被取消
     val saveImage = rememberMediaSaver()
     val target = selected
@@ -700,6 +682,35 @@ internal fun ConversationScreen(app: App, conversation: ConversationRow, focusMs
 
 /** 定位到命中那条后高亮停留多久。再久一点就会被读成"这条消息有什么特别"。 */
 private const val FOCUS_HIGHLIGHT_MILLIS = 1_600L
+
+/** Material3 日期选择器用 UTC 午夜表示"哪一天"，一天毫秒数即它与 epochDay 的换算刻度。 */
+private const val DAY_MILLIS = 86_400_000L
+
+private fun utcMillisOfDay(epochDay: Long): Long = epochDay * DAY_MILLIS
+
+/** 只选日子不选时刻的日历。选中的一天由 ViewModel 按本机时区切成 [当天 0 点, 次日 0 点)。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayPickerDialog(initialMillis: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+    val state = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = state.selectedDateMillis != null,
+                onClick = { state.selectedDateMillis?.let(onPick) }) {
+                Text(stringResource(R.string.confirm_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.confirm_cancel)) }
+        }) {
+        DatePicker(state = state, title = {
+            Text(stringResource(R.string.conv_date_pick_title),
+                modifier = Modifier.padding(start = 24.dp, top = 16.dp),
+                style = MaterialTheme.typography.titleMedium)
+        })
+    }
+}
 
 /** 距列表末尾不足两条就算"贴着底"：新消息可以跟随；再往上就是人在读历史，只报数不抢滚动。 */
 private const val NEAR_BOTTOM_ITEMS = 1
@@ -820,7 +831,7 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                 typeBadge(row.msgType)?.let {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
                     ) {
                         Text(it, style = MaterialTheme.typography.labelSmall,
@@ -833,7 +844,7 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                     Modifier
                         .widthIn(max = 320.dp)
                         .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer
-                            else colors.bubble, RoundedCornerShape(8.dp))
+                            else colors.bubble, MaterialTheme.shapes.small)
                         // §7.3 非 info 级别在气泡左侧加一条竖向色条（warning 琥珀 / error 红）。
                         // 画在自身背景之上而不是另起一个 3dp Box：外层不再需要 IntrinsicSize.Min，
                         // 九宫格里的图片单元是不定高度的，内在测量会在 intrinsic 查询上直接崩。
@@ -874,7 +885,7 @@ internal fun MessageBubble(row: MessageRow, senderName: String, showTime: Boolea
                     if (text.isNotBlank()) MarkdownBody(text)
                 }
                 // §5.3 实时帧被 frame-max-bytes 削过正文：本机这条只是前缀，点一下按 id 回捞全文。
-                // 落库后 messagesFlow 会重新发射，这个按钮随 truncated 位一起消失。
+                // 落库后时间线会重新发射，这个按钮随 truncated 位一起消失。
                 if (row.truncated) {
                     TextButton(enabled = !fetching, onClick = onFetchFulltext) {
                         Text(stringResource(if (fetching) R.string.message_fulltext_loading
@@ -1013,7 +1024,7 @@ internal fun MarkdownBody(text: String) {
                 is MdBlock.Code -> Box(
                     Modifier.horizontalScroll(rememberScrollState())
                         .background(MaterialTheme.colorScheme.surfaceVariant,
-                            RoundedCornerShape(6.dp))) {
+                            MaterialTheme.shapes.small)) {
                     Text(block.text, fontFamily = FontFamily.Monospace, softWrap = false,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,

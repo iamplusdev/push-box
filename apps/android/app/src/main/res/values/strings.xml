@@ -36,6 +36,8 @@
 
     <!-- 首启（§7.5） -->
     <string name="enroll_title">连接你的 PushBox</string>
+    <string name="enroll_step_create">创建空间</string>
+    <string name="enroll_step_join">加入空间</string>
     <string name="enroll_intro">密钥在本机生成，私钥不会离开这台手机；服务器只知道它的公钥。</string>
     <string name="enroll_server">服务器地址</string>
     <string name="enroll_server_required">请先填写服务器地址</string>
@@ -51,8 +53,9 @@
     <string name="enroll_recovery_required">请先填写恢复码，或点「扫码填入」</string>
     <string name="enroll_create">创建新的个人空间</string>
     <string name="enroll_join">我有恢复码，加入已有空间</string>
-    <string name="enroll_choice_hint">已经有空间（比如电脑上建好的）就选第二项；新建会拿到一串恢复码，换机全靠它。</string>
+    <string name="enroll_choice_hint">手上已有恢复码（比如在电脑上建好的空间）？选「我有恢复码，加入已有空间」；新建会拿到一串恢复码，换机全靠它。</string>
     <string name="enroll_advanced">高级：服务器地址</string>
+    <string name="enroll_advanced_collapse">收起服务器设置</string>
     <string name="enroll_advanced_hint">用的是自建服务器才需要改这里；默认端口 7404。</string>
     <string name="enroll_submit_create">创建</string>
     <string name="enroll_submit_join">加入</string>
@@ -73,7 +76,7 @@
     <string name="channel_detail_title">频道详情</string>
     <string name="channel_detail_name">名称</string>
     <string name="channel_detail_max_images">单次图片上限</string>
-    <string name="channel_detail_access">本机接入</string>
+    <string name="channel_detail_access">加入状态</string>
     <string name="channel_copy_no">复制频道号</string>
     <!-- ⋮ 弹窗与详情页共用的分组标题。复制只上剪贴板、不把明文显示在屏上 -->
     <string name="channel_grp_access">频道信息</string>
@@ -81,7 +84,7 @@
     <string name="channel_grp_danger">改号与清理</string>
     <string name="channel_copy_secret">复制密钥</string>
     <string name="channel_secret_missing">本机没有这份密钥：服务端只存哈希，明文只在创建/重置那一次出现。要可用密钥只能「重置密钥」，旧密钥即刻作废。</string>
-    <string name="channel_flag_muted">静默</string>
+    <string name="channel_flag_muted">免打扰</string>
     <string name="channel_loading">加载频道中…</string>
     <string name="channel_none_title">空间已就绪</string>
     <string name="channel_none_hint">先建一个频道，或用频道号 + 密钥加入已有频道。</string>
@@ -188,13 +191,12 @@
     <string name="notif_detail_title">细则</string>
     <string name="notif_lock_screen_detail">开启后锁屏上显示发送者与摘要；关闭则只显示「收到 1 条新消息」。单独设为私密的会话始终不显示。</string>
     <string name="notif_quiet_detail">时段内非紧急消息只进通知栏，不响铃、不横幅；error 级别仍可打扰。</string>
-    <!-- §7.4 会话内搜索 -->
-    <string name="conv_search_entry">在会话中搜索</string>
-    <string name="conv_search_hint">搜索本会话消息</string>
-    <string name="conv_search_close">关闭</string>
-    <string name="conv_search_hits">命中 %1$d 条 · 点按清除筛选</string>
-    <string name="conv_search_none">本会话没有匹配的消息</string>
-    <string name="conv_search_none_hint">换个关键词试试</string>
+    <!-- §7.4 按发送日期查看历史（不做关键词搜索） -->
+    <string name="conv_date_entry">按日期查看</string>
+    <string name="conv_date_pick_title">选择发送日期</string>
+    <string name="conv_date_hits">只看 %1$s · %2$d 条 · 点按清除</string>
+    <string name="conv_date_none">这一天没有消息</string>
+    <string name="conv_date_none_hint">换一天试试</string>
     <string name="conv_new_messages">%1$d 条新消息</string>
     <!-- 时间线分页：首屏只读最近一页，更早的历史按需加载 -->
     <string name="conv_load_earlier">查看更早的消息</string>
@@ -332,10 +334,11 @@
     <string name="conv_action_sender_notify_restore">恢复跟随频道</string>
     <string name="conv_sender_notify_restored">已恢复跟随频道</string>
     <string name="conv_pinned_flag">置顶</string>
-    <string name="conv_muted_flag">静音</string>
+    <string name="conv_muted_flag">免打扰</string>
     <string name="conv_private_flag">锁屏隐藏</string>
     <!-- 读屏时红点里的"3"要读成"3 条未读"，否则就是一串没头没尾的数字 -->
     <string name="conv_unread_count">%1$d 条未读</string>
+    <string name="conv_more_actions">会话操作</string>
     <string name="rename_title">重命名会话</string>
     <string name="rename_save">保存</string>
     <string name="clear_dialog_title">清空聊天记录</string>
@@ -384,7 +387,7 @@
     <string name="channel_g_daily_image">每日图片上限</string>
     <string name="channel_g_daily_bytes">每日字节上限</string>
     <string name="channel_g_strict_auth">强制校验 sender</string>
-    <string name="channel_g_muted">频道静默（不再弹通知）</string>
+    <string name="channel_g_muted">频道免打扰（不再弹通知）</string>
     <string name="channel_g_whitelist">只允许白名单发送者</string>
     <string name="channel_g_hint_zero">填 0 表示沿用服务端默认值</string>
     <string name="channel_capacity">容量报表</string>
@@ -410,7 +413,7 @@
     <string name="channel_senders_disabled">已停用</string>
     <!-- §5.2 频道加入（订阅）：频道号 + 密钥把这台设备登记到频道的接收集 -->
     <string name="channel_join_title">加入频道</string>
-    <string name="channel_join_desc">填别人给你的频道号与密钥即可接收该频道的消息。密钥只用来确认号码写对了，它不是读取凭据；跨 Space 的频道号服务端一律回 404。</string>
+    <string name="channel_join_desc">填别人给你的频道号与密钥即可接收该频道的消息。密钥只用来确认号码写对了，它不是读取凭据；跨空间的频道号服务端一律回 404。</string>
     <string name="channel_join_no_hint">频道号（8 位数字）</string>
     <string name="channel_join_secret_hint">频道密钥（32 位）</string>
     <string name="secret_show">显示密钥</string>

@@ -4,19 +4,15 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.sqlite.db.SimpleSQLiteQuery
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.data.ConversationRow
 import cn.iamplus.pushbox.data.Identity
 import cn.iamplus.pushbox.data.MessageRow
-import cn.iamplus.pushbox.data.SEARCH_MESSAGES_SQL
-import cn.iamplus.pushbox.data.SearchIndex
 import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.ui.ImageCache
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import cn.iamplus.pushbox.data.MessageAnchor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,13 +24,15 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 
 internal data class ConversationMessages(
-    val query: String? = null,
+    /** 正在按日期看的那一天（epochDay）；null = 常规时间线。 */
+    val filterDay: Long? = null,
     val rows: List<MessageRow>? = null,
 )
 
@@ -43,15 +41,12 @@ internal const val TimelinePageSize = 50
 
 @OptIn(ExperimentalCoroutinesApi::class)
 internal fun conversationMessages(
-    queries: Flow<String>,
-    load: (String?) -> Flow<List<MessageRow>>,
-): Flow<ConversationMessages> = queries.transformLatest { raw ->
-    if (raw.isNotBlank()) delay(250)
-    emit(raw.trim().ifEmpty { null })
-}.distinctUntilChanged().flatMapLatest { query ->
-    // 查询与结果一起发布，退出筛选时不能拿筛选下标定位全量列表。
-    load(query).map { ConversationMessages(query, it) }
-        .onStart { emit(ConversationMessages(query)) }
+    days: Flow<Long?>,
+    load: (Long?) -> Flow<List<MessageRow>>,
+): Flow<ConversationMessages> = days.distinctUntilChanged().flatMapLatest { day ->
+    // 筛选日期与结果一起发布，清掉筛选时不能拿单日列表的下标去定位全量时间线。
+    load(day).map { ConversationMessages(day, it) }
+        .onStart { emit(ConversationMessages(day)) }
 }
 
 internal class MessagesViewModel(private val app: App) : ViewModel() {
@@ -130,19 +125,15 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
         }
     }
 
-    fun messages(channelNo: String, senderId: String, queries: Flow<String>) =
-        conversationMessages(queries) { q ->
-            // 搜索要的是整段历史里的命中项，不受时间线窗口约束
-            if (q != null) {
-                // 倒排先把候选缩到很小，再用 LIKE 校验 bigram 不保证的连续性。
-                // 单字/无索引字符的查询拿不到 MATCH 表达式，退回 LIKE 全表（与旧版语义一致）。
-                val match = SearchIndex.matchOf(q)
-                if (match == null) {
-                    app.dao.messagesFlow(channelNo, senderId, q)
-                } else {
-                    app.dao.messagesSearch(SimpleSQLiteQuery(SEARCH_MESSAGES_SQL,
-                        arrayOf(channelNo, senderId, match, q, q, q)))
-                }
+    fun messages(channelNo: String, senderId: String, filterDay: Flow<Long?>) =
+        conversationMessages(filterDay) { day ->
+            if (day != null) {
+                // 本地自然日 [00:00, 次日 00:00)，与列表里的日期分节同一套日界
+                val zone = ZoneId.systemDefault()
+                val start = LocalDate.ofEpochDay(day).atStartOfDay(zone).toInstant().toEpochMilli()
+                val end = LocalDate.ofEpochDay(day + 1).atStartOfDay(zone).toInstant()
+                    .toEpochMilli()
+                app.dao.messagesBetween(channelNo, senderId, start, end)
             } else {
                 window.flatMapLatest { w ->
                     if (w?.isFor(channelNo, senderId) != true) emptyFlow()
@@ -247,7 +238,7 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
                 val live = app.identity.load() ?: return@launch
                 val full = PushBoxApi(live.baseUrl, app.http).fulltext(live, msgId)
                 full?.content?.takeIf { it.isNotBlank() }?.let {
-                    withContext(Dispatchers.IO) { app.dao.setFulltext(msgId, it) }
+                    withContext(Dispatchers.IO) { app.dao.applyFulltext(msgId, it) }
                 }
             } catch (e: CancellationException) {
                 throw e

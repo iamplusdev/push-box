@@ -6,7 +6,7 @@ import org.junit.Test
 
 /**
  * 滚顶自动补历史是纯 UI 行为，JVM 单测观察不到滚动。这里钉住它的三个约束：
- * 监听的是"滚动进行中 + 首项下标"两个量、只在非搜索态生效、到阈值就调 loadEarlier。
+ * 监听的是"滚动进行中 + 首项下标"两个量、只在非日期筛选态生效、到阈值就调 loadEarlier。
  * 少了"滚动进行中"这一条，大屏上一屏装得下的会话会被一页接一页自动拉完。
  */
 class AutoLoadEarlierSourceTest {
@@ -27,8 +27,8 @@ class AutoLoadEarlierSourceTest {
     }
 
     @Test
-    fun searchModeDoesNotAutoLoad() {
-        assertTrue("搜索态直接不跑这个效应",
-            source.contains("if (query != null) return@LaunchedEffect"))
+    fun dateFilterModeDoesNotAutoLoad() {
+        assertTrue("按日期看的是单日切片，没有更早，直接不跑这个效应",
+            source.contains("if (dayFilter != null) return@LaunchedEffect"))
     }
 }

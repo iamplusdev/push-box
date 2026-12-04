@@ -22,75 +22,55 @@ import org.junit.Test
 class MessagesFlowTest {
     @Test
     fun loadingIsDistinctFromAnEmptyConversation() = runBlocking {
-        val states = conversationMessages(flowOf("")) { flowOf(emptyList()) }.toList()
+        val states = conversationMessages(flowOf<Long?>(null)) { flowOf(emptyList()) }.toList()
         assertEquals(2, states.size)
         assertNull(states.first().rows)
         assertEquals(emptyList<MessageRow>(), states.last().rows)
-        assertNull(states.last().query)
+        assertNull(states.last().filterDay)
     }
 
     @Test
-    fun rapidInputOnlyQueriesTheLatestTrimmedText() = runBlocking {
-        val queried = mutableListOf<String?>()
-        val input = flow {
-            emit("a")
-            yield()
-            emit("ab")
-            yield()
-            emit("  abc  ")
-        }
-        val result = conversationMessages(input) {
-            queried += it
-            flowOf(listOf(row("hit")))
-        }.toList()
-        assertEquals(listOf("abc"), queried)
-        assertEquals("abc", result.last().query)
-        assertEquals("hit", result.last().rows!!.single().msgId)
-    }
-
-    @Test
-    fun clearingInputCancelsPendingSearchAndLoadsAllRows() = runBlocking {
-        val queried = mutableListOf<String?>()
-        val input = flow {
-            emit("not-yet-searched")
-            yield()
-            emit(" \n ")
-        }
-        val states = conversationMessages(input) {
-            queried += it
-            flowOf(listOf(row("all")))
-        }.toList()
-        assertEquals(listOf<String?>(null), queried)
-        assertEquals(ConversationMessages(null, listOf(row("all"))), states.last())
-    }
-
-    @Test
-    fun newSearchCancelsOldSubscriptionBeforePublishingItsRows() = runBlocking {
+    fun switchingDayCancelsOldSubscriptionBeforePublishingItsRows() = runBlocking {
         withTimeout(5_000) {
-            val inputs = Channel<String>(Channel.UNLIMITED)
+            // 全量时间线是一条不结束的 Room 流，单日切片是一次完成的查询：
+            // 切日期时必须先把旧订阅取消，否则两个日期的行会交替往同一个列表里灌。
+            val inputs = Channel<Long?>(Channel.UNLIMITED)
             val states = Channel<ConversationMessages>(Channel.UNLIMITED)
             val cancelled = CompletableDeferred<Unit>()
             val job = launch {
-                conversationMessages(inputs.receiveAsFlow()) { query ->
-                    if (query == null) flow {
+                conversationMessages(inputs.receiveAsFlow()) { day ->
+                    if (day == null) flow {
                         try {
                             emit(listOf(row("all")))
                             awaitCancellation()
                         } finally {
                             cancelled.complete(Unit)
                         }
-                    } else flowOf(listOf(row("filtered")))
+                    } else flowOf(listOf(row("day")))
                 }.collect { states.send(it) }
             }
-            inputs.send("")
+            inputs.send(null)
             assertNull(states.receive().rows)
             assertEquals("all", states.receive().rows!!.single().msgId)
-            inputs.send("hit")
-            assertEquals(ConversationMessages("hit"), states.receive())
+            inputs.send(5L)
+            assertEquals(ConversationMessages(5L), states.receive())
             assertTrue(cancelled.isCompleted)
-            assertEquals(ConversationMessages("hit", listOf(row("filtered"))), states.receive())
+            assertEquals(ConversationMessages(5L, listOf(row("day"))), states.receive())
             job.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun switchingBackToTimelineReloadsAllRows() = runBlocking {
+        val days = flow {
+            emit(5L)
+            yield()
+            emit(null)
+        }
+        val states = conversationMessages(days) { day ->
+            flowOf(listOf(row(day?.toString() ?: "all")))
+        }.toList()
+        assertEquals(ConversationMessages(null, listOf(row("all"))), states.last())
     }
 
     @Test
@@ -99,7 +79,7 @@ class MessagesFlowTest {
             val subscribed = CompletableDeferred<Unit>()
             val cancelled = CompletableDeferred<Unit>()
             val job = launch(start = CoroutineStart.UNDISPATCHED) {
-                conversationMessages(flowOf("")) {
+                conversationMessages(flowOf<Long?>(null)) {
                     flow<List<MessageRow>> {
                         try {
                             subscribed.complete(Unit)
@@ -117,15 +97,15 @@ class MessagesFlowTest {
     }
 
     @Test
-    fun separateScreensDoNotShareQueryOrRows() = runBlocking {
-        val first = conversationMessages(flowOf("search")) {
+    fun separateScreensDoNotShareDayOrRows() = runBlocking {
+        val first = conversationMessages(flowOf<Long?>(3L)) {
             flowOf(listOf(row("first")))
         }.toList()
-        val second = conversationMessages(flowOf("")) {
+        val second = conversationMessages(flowOf<Long?>(null)) {
             flowOf(listOf(row("second")))
         }.toList()
-        assertEquals("search", first.last().query)
-        assertNull(second.last().query)
+        assertEquals(3L, first.last().filterDay)
+        assertNull(second.last().filterDay)
         assertEquals("first", first.last().rows!!.single().msgId)
         assertEquals("second", second.last().rows!!.single().msgId)
     }

@@ -9,9 +9,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import androidx.room.RawQuery
 import androidx.room.Transaction
-import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -53,8 +51,8 @@ data class MessageRow(
      */
     @ColumnInfo(name = "truncated") val truncated: Boolean = false,
     /**
-     * §7.4 会话内搜索的 bigram 索引串（见 [SearchIndex.gramsOf]）。
-     * NULL = 老库尚未回填；空串 = 已算过但没有可索引字符。两者都让查询退回 LIKE。
+     * v7→v8 遗留的倒排索引串。v9 起会话内搜索已删，这一列不再写入；
+     * 列本身保留是因为 minSdk 26 的 SQLite 不支持 DROP COLUMN。
      */
     @ColumnInfo(name = "search_grams") val searchGrams: String? = null,
 )
@@ -132,16 +130,22 @@ interface PushBoxDao {
      * 会话详情页：按时间正序流式读取，新消息实时上屏。
      * 这里**没有**"未读/已读"那一维：进这一屏就会把整条会话标已读，再留一个筛选只会把
      * 刚刚还看得见的内容变没（PC 侧同一条已删，Android 跟着删）。
-     * [q] 非空即"在会话中搜索"：只留正文/摘要/标题命中关键词的那几条。
      *
      * 复合排序：先按 created_at 再按 seq，确保相同时间戳的消息严格按 seq 升序显示。
      * 断网重连后补拉的消息虽然时间戳相同，但 seq 单调递增，此排序可保证正确顺序。
      */
     @Query("SELECT * FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId " +
-        "AND (:q IS NULL OR (body LIKE '%'||:q||'%' OR summary LIKE '%'||:q||'%' " +
-        "OR title LIKE '%'||:q||'%')) ORDER BY created_at ASC, seq ASC")
-    fun messagesFlow(channelNo: String, senderId: String,
-        q: String?): Flow<List<MessageRow>>
+        "AND (:sinceAt IS NULL OR created_at > :sinceAt " +
+        "OR (created_at = :sinceAt AND seq >= :sinceSeq)) " +
+        "ORDER BY created_at ASC, seq ASC")
+    fun messagesSince(channelNo: String, senderId: String,
+        sinceAt: Long?, sinceSeq: Long?): Flow<List<MessageRow>>
+
+    /** 按日期查看：本地自然日的 [startMs, endMs) 一段，只按时间切，不搜正文。 */
+    @Query("SELECT * FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId " +
+        "AND created_at >= :startMs AND created_at < :endMs ORDER BY created_at ASC, seq ASC")
+    fun messagesBetween(channelNo: String, senderId: String,
+        startMs: Long, endMs: Long): Flow<List<MessageRow>>
 
     /**
      * 首屏锚点：最新一页里最旧那条的排序键。会话条数不足一页时它就是整段历史的最旧一条，
@@ -151,18 +155,6 @@ interface PushBoxDao {
         "WHERE channel_no = :channelNo AND sender_id = :senderId " +
         "ORDER BY created_at DESC, seq DESC LIMIT 1 OFFSET :offset")
     suspend fun timelineAnchor(channelNo: String, senderId: String, offset: Int): MessageAnchor?
-
-    /**
-     * 时间线窗口：只取锚点及之后的行。首屏把下界钉在"最近一页的最旧一条"，
-     * 向上补页时把下界往下挪，窗口随之变大——返回顺序仍是老的在上、新的在下。
-     * [sinceAt]/[sinceSeq] 都为 null 表示不设下界（调用方只在空会话那一种情况下这么传）。
-     */
-    @Query("SELECT * FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId " +
-        "AND (:sinceAt IS NULL OR created_at > :sinceAt " +
-        "OR (created_at = :sinceAt AND seq >= :sinceSeq)) " +
-        "ORDER BY created_at ASC, seq ASC")
-    fun messagesSince(channelNo: String, senderId: String,
-        sinceAt: Long?, sinceSeq: Long?): Flow<List<MessageRow>>
 
     /** 向上补页：严格早于当前窗口下界的一页，按新的在下排（取完由调用方反着放）。 */
     @Query("SELECT * FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId " +
@@ -268,31 +260,9 @@ interface PushBoxDao {
 
     /**
      * §5.3 全文回捞成功后落库：换回未截断正文并清掉 truncated，"展开全文"按钮随即消失。
-     * 正文变了索引串也要跟着变，否则全文里的关键词搜不到。
      */
-    @Query("UPDATE messages SET body = :body, truncated = 0, search_grams = :grams WHERE msg_id = :msgId")
-    suspend fun applyFulltext(msgId: String, body: String, grams: String)
-
-    /** 先读旧行拿到标题/摘要，再按新正文重算索引串。 */
-    @Transaction
-    suspend fun setFulltext(msgId: String, body: String) {
-        val row = messageById(msgId) ?: return
-        applyFulltext(msgId, body, SearchIndex.gramsOf(row.copy(body = body)))
-    }
-
-    /**
-     * §7.4 会话内搜索：走 bigram 倒排缩小候选，再用 LIKE 校验连续性。
-     * messages_fts 由迁移/onCreate 手工建、不是 Room 实体，所以只能 RawQuery。
-     */
-    @RawQuery(observedEntities = [MessageRow::class])
-    fun messagesSearch(query: SupportSQLiteQuery): Flow<List<MessageRow>>
-
-    /** 升级后老行的索引串是 NULL：每次取一批补算，直到扫不到为止。 */
-    @Query("SELECT * FROM messages WHERE search_grams IS NULL LIMIT :limit")
-    suspend fun messagesWithoutSearchGrams(limit: Int): List<MessageRow>
-
-    @Query("UPDATE messages SET search_grams = :grams WHERE msg_id = :msgId")
-    suspend fun setSearchGrams(msgId: String, grams: String)
+    @Query("UPDATE messages SET body = :body, truncated = 0 WHERE msg_id = :msgId")
+    suspend fun applyFulltext(msgId: String, body: String)
 
     @Query("SELECT COUNT(*) FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId")
     suspend fun messagesRemaining(channelNo: String, senderId: String): Int
@@ -419,11 +389,7 @@ interface PushBoxDao {
      */
     @Transaction
     suspend fun apply(message: MessageRow, displayName: String, asRead: Boolean = false): Boolean {
-        // 索引串在这里一次算好；insertIgnore 命中重复行时不落库，重算也就白算一次
-        val indexed = message.copy(
-            readState = if (asRead) 1 else message.readState,
-            searchGrams = SearchIndex.gramsOf(message),
-        )
+        val indexed = message.copy(readState = if (asRead) 1 else message.readState)
         if (insertIgnore(indexed) == 0L) return false
         bumpConversation(message.channelNo, message.senderId, displayName, message.seq,
             message.createdAt, message.summary ?: message.title, unreadDelta = if (asRead) 0 else 1)
@@ -436,7 +402,7 @@ interface PushBoxDao {
     }
 }
 
-@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class], version = 8,
+@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class], version = 9,
     exportSchema = false)
 abstract class PushBoxDatabase : androidx.room.RoomDatabase() {
     abstract fun dao(): PushBoxDao

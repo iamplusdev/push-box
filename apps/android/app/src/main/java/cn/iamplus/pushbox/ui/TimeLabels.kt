@@ -38,6 +38,14 @@ internal fun dateSectionLabel(
     }
 }
 
+/** 日期筛选条的标签：与分节头同一套口径（今天 / 昨天 / M月d日 / yyyy年M月d日）。 */
+internal fun dayFilterLabel(
+    epochDay: Long,
+    now: Long = System.currentTimeMillis(),
+    zone: ZoneId = ZoneId.systemDefault(),
+): String = dateSectionLabel(
+    LocalDate.ofEpochDay(epochDay).atStartOfDay(zone).toInstant().toEpochMilli(), now, zone)
+
 internal fun listTimeLabel(
     millis: Long,
     now: Long = System.currentTimeMillis(),
