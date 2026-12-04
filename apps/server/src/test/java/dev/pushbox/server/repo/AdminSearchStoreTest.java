@@ -56,7 +56,7 @@ class AdminSearchStoreTest {
   @Test
   @DisplayName("① FULLTEXT 腿：中文多字词命中，跨空间无 group 边界，频道名 JOIN 得出来")
   void fulltextHitsAcrossSpaces() {
-    List<Row> rows = store.searchAdminFulltext(TOKEN, null, null, 0, 50);
+    List<Row> rows = store.searchAdminFulltext(TOKEN, null, null, 0, 0, 50);
 
     assertThat(rows).hasSize(2);
     assertThat(rows).extracting(r -> r.getString("group_id"))
@@ -68,14 +68,14 @@ class AdminSearchStoreTest {
   @Test
   @DisplayName("② channel_no 过滤是收窄：同样的词只回那一条频道的")
   void channelNoNarrows() {
-    assertThat(store.searchAdminFulltext(TOKEN, CHANNEL_A, null, 0, 50)).hasSize(1);
-    assertThat(store.searchAdminFulltext(TOKEN, "ADSR9999", null, 0, 50)).isEmpty();
+    assertThat(store.searchAdminFulltext(TOKEN, CHANNEL_A, null, 0, 0, 50)).hasSize(1);
+    assertThat(store.searchAdminFulltext(TOKEN, "ADSR9999", null, 0, 0, 50)).isEmpty();
   }
 
   @Test
   @DisplayName("③ LIKE 腿：单字查询（ngram_token_size=2 让 MATCH 恒零命中）照样命中")
   void likeLegFindsSingleChar() {
-    List<Row> rows = store.searchAdminLike(SearchService.likePattern("髓"), null, null, 0, 50);
+    List<Row> rows = store.searchAdminLike(SearchService.likePattern("髓"), null, null, 0, 0, 50);
 
     assertThat(rows).hasSize(2);
     assertThat(rows).extracting(r -> r.getString("body"))
@@ -87,7 +87,7 @@ class AdminSearchStoreTest {
   @DisplayName("④ 剥过引号的查询 MATCH 正常执行：不对称短语引号不该炸成 500")
   void strippedQuoteQueryRunsOnTheIndex() {
     List<Row> rows =
-        store.searchAdminFulltext(SearchService.matchQuery("\"" + TOKEN), null, null, 0, 50);
+        store.searchAdminFulltext(SearchService.matchQuery("\"" + TOKEN), null, null, 0, 0, 50);
 
     assertThat(rows).hasSize(2);
   }
@@ -95,10 +95,23 @@ class AdminSearchStoreTest {
   @Test
   @DisplayName("⑤ limit 生效且按 seq 倒序")
   void limitsAndOrdersDesc() {
-    List<Row> rows = store.searchAdminFulltext(TOKEN, null, null, 0, 1);
+    List<Row> rows = store.searchAdminFulltext(TOKEN, null, null, 0, 0, 1);
 
     assertThat(rows).hasSize(1);
     assertThat(rows.get(0).getString("group_id")).isIn(GROUP_A, GROUP_B);
+  }
+
+  @Test
+  @DisplayName("⑥ 按时间段浏览：[since, until) 左闭右开，不带关键词")
+  void listsByTimeWindow() {
+    long base = 1_700_000_000_000L;
+    insert(CHANNEL_A, "ops", GROUP_A, "text", null, "窗口内的那条", base);
+    insert(CHANNEL_A, "ops", GROUP_A, "text", null, "窗口外右侧的那条", base + 86_400_000L);
+
+    List<Row> rows = store.listAdminByTime(null, null, base, base + 1, 50);
+
+    assertThat(rows).hasSize(1);
+    assertThat(rows.get(0).getString("body")).isEqualTo("窗口内的那条");
   }
 
   private void insert(String channelNo, String senderId, String groupId, String type, String title,

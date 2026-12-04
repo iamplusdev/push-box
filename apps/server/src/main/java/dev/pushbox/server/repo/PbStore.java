@@ -558,7 +558,7 @@ public class PbStore {
    * 与 {@link #searchLike} 同一套安全口径；只是去掉了 group 边界并额外带出频道名。
    */
   public List<Row> searchAdminFulltext(String query, String channelNo, String msgType, long since,
-      int limit) {
+      long until, int limit) {
     StringBuilder sql = new StringBuilder("""
         SELECT m.seq, m.msg_id, m.channel_no, m.group_id, m.sender_id, m.msg_type, m.title,
                m.body, m.summary, m.level, m.media_status, m.created_at,
@@ -569,12 +569,12 @@ public class PbStore {
         WHERE m.deleted_at IS NULL
           AND MATCH(m.title, m.summary, m.body) AGAINST (? IN NATURAL LANGUAGE MODE)""");
     List<Object> params = new ArrayList<>(List.of(query));
-    appendAdminFilters(sql, params, channelNo, msgType, since, limit);
+    appendAdminFilters(sql, params, channelNo, msgType, since, until, limit);
     return Db.selectListBySql(sql.toString(), params.toArray());
   }
 
   public List<Row> searchAdminLike(String pattern, String channelNo, String msgType, long since,
-      int limit) {
+      long until, int limit) {
     StringBuilder sql = new StringBuilder("""
         SELECT m.seq, m.msg_id, m.channel_no, m.group_id, m.sender_id, m.msg_type, m.title,
                m.body, m.summary, m.level, m.media_status, m.created_at,
@@ -585,13 +585,32 @@ public class PbStore {
         WHERE m.deleted_at IS NULL
           AND (m.body LIKE ? OR m.title LIKE ? OR m.summary LIKE ?)""");
     List<Object> params = new ArrayList<>(List.of(pattern, pattern, pattern));
-    appendAdminFilters(sql, params, channelNo, msgType, since, limit);
+    appendAdminFilters(sql, params, channelNo, msgType, since, until, limit);
     return Db.selectListBySql(sql.toString(), params.toArray());
   }
 
-  /** 两条搜索腿共用的过滤与翻页：channel_no / msg_type / since 参数绑定，limit 夹在调用方。 */
+  /**
+   * 管理台按时间段浏览：不带关键词，只按 {@code [since, until)} 切。管理台页面上的"发送日期"
+   * 就是一天，区间由调用方算好传进来；until 传 0 表示不限上界（搜索腿走这里时）。
+   */
+  public List<Row> listAdminByTime(String channelNo, String msgType, long since, long until,
+      int limit) {
+    StringBuilder sql = new StringBuilder("""
+        SELECT m.seq, m.msg_id, m.channel_no, m.group_id, m.sender_id, m.msg_type, m.title,
+               m.body, m.summary, m.level, m.media_status, m.created_at,
+               s.display_name AS sender_name, c.name AS channel_name
+        FROM messages m
+        LEFT JOIN senders s ON s.channel_no = m.channel_no AND s.sender_id = m.sender_id
+        LEFT JOIN channels c ON c.channel_no = m.channel_no
+        WHERE m.deleted_at IS NULL""");
+    List<Object> params = new ArrayList<>();
+    appendAdminFilters(sql, params, channelNo, msgType, since, until, limit);
+    return Db.selectListBySql(sql.toString(), params.toArray());
+  }
+
+  /** 管理台几条腿共用的过滤与翻页：channel_no / msg_type / [since, until) 参数绑定，limit 夹在调用方。 */
   private static void appendAdminFilters(StringBuilder sql, List<Object> params, String channelNo,
-      String msgType, long since, int limit) {
+      String msgType, long since, long until, int limit) {
     if (channelNo != null && !channelNo.isBlank()) {
       sql.append(" AND m.channel_no = ?");
       params.add(channelNo.trim());
@@ -603,6 +622,10 @@ public class PbStore {
     if (since > 0) {
       sql.append(" AND m.created_at >= ?");
       params.add(since);
+    }
+    if (until > 0) {
+      sql.append(" AND m.created_at < ?");
+      params.add(until);
     }
     sql.append(" ORDER BY m.seq DESC LIMIT ?");
     params.add(limit);

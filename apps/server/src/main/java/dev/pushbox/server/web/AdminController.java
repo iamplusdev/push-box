@@ -159,39 +159,48 @@ public class AdminController {
     return resp;
   }
 
-  /** 跨空间消息搜索（只读）。q 必填，limit 夹在 [1, 200]。 */
+  /**
+   * 管理台消息视图（只读）。不带 q 时按 {@code [since, until)} 浏览——页面上的"发送日期"
+   * 就是一天。q 是接口层保留的关键词检索，管理台界面已不再提供。
+   */
   @GetMapping("/messages")
   public Map<String, Object> searchMessages(@RequestParam(name = "q", required = false) String q,
       @RequestParam(name = "channel_no", required = false) String channelNo,
       @RequestParam(name = "type", required = false) String msgType,
       @RequestParam(name = "since", required = false, defaultValue = "0") long since,
+      @RequestParam(name = "until", required = false, defaultValue = "0") long until,
       @RequestParam(name = "limit", required = false, defaultValue = "50") int limit,
       HttpServletRequest http) {
     guard.require(http, null);
-    if (q == null || q.isBlank()) {
-      throw ApiException.invalidParam("q 不能为空");
-    }
-    if (q.codePointCount(0, q.length()) > 100) {
-      throw ApiException.invalidParam("q 最长 100 字符");
-    }
     int capped = Math.max(1, Math.min(limit, 200));
-    // ≥2 字先走 ngram FULLTEXT；短词 MATCH 恒零命中，直接 LIKE。零命中再兜一次 LIKE：
-    // ngram 索引缺失或被分词切碎都表现为零命中，而搜索给假阴性比慢一点更糟（与设备侧同一路由）。
-    String query = q.trim();
-    List<Row> rows = null;
-    if (SearchService.isNgramSearchable(query)) {
-      String matchable = SearchService.matchQuery(query);
-      // 纯标点（如 ""）剥完引号只剩空白：不送进 AGAINST，直接走 LIKE 腿
-      if (!matchable.isBlank()) {
-        rows = store.searchAdminFulltext(matchable, channelNo, msgType, since, capped);
-        if (rows.isEmpty()) {
-          rows = null;
+    List<Row> rows;
+    if (q == null || q.isBlank()) {
+      if (since <= 0 || until <= since) {
+        throw ApiException.invalidParam("按时间浏览要给出 since 与 until（until 大于 since）");
+      }
+      rows = store.listAdminByTime(channelNo, msgType, since, until, capped);
+    } else {
+      if (q.codePointCount(0, q.length()) > 100) {
+        throw ApiException.invalidParam("q 最长 100 字符");
+      }
+      // ≥2 字先走 ngram FULLTEXT；短词 MATCH 恒零命中，直接 LIKE。零命中再兜一次 LIKE：
+      // ngram 索引缺失或被分词切碎都表现为零命中，而搜索给假阴性比慢一点更糟（与设备侧同一路由）。
+      String query = q.trim();
+      rows = null;
+      if (SearchService.isNgramSearchable(query)) {
+        String matchable = SearchService.matchQuery(query);
+        // 纯标点（如 ""）剥完引号只剩空白：不送进 AGAINST，直接走 LIKE 腿
+        if (!matchable.isBlank()) {
+          rows = store.searchAdminFulltext(matchable, channelNo, msgType, since, until, capped);
+          if (rows.isEmpty()) {
+            rows = null;
+          }
         }
       }
-    }
-    if (rows == null) {
-      rows = store.searchAdminLike(SearchService.likePattern(query), channelNo, msgType, since,
-          capped);
+      if (rows == null) {
+        rows = store.searchAdminLike(SearchService.likePattern(query), channelNo, msgType, since,
+            until, capped);
+      }
     }
     List<Map<String, Object>> messages = new ArrayList<>();
     for (Row row : rows) {
