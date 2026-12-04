@@ -6,6 +6,13 @@
       </template>
     </PageHeader>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :loading="loading"
+      @retry="fetchDetail"
+    />
+    <template v-else>
     <el-descriptions v-if="channel" :column="2" border>
       <el-descriptions-item label="频道号码">
         <div class="copy-row">
@@ -23,8 +30,8 @@
       <el-descriptions-item label="限速（条/分）">{{ channel.rate_limit }}</el-descriptions-item>
       <el-descriptions-item label="单条体上限">{{ formatBytes(channel.max_body_bytes) }}</el-descriptions-item>
       <el-descriptions-item label="严格鉴权">{{ formatFlag(channel.strict_auth, '开启', '关闭') }}</el-descriptions-item>
-      <el-descriptions-item label="静音">
-        <el-tag v-if="channel.muted" type="danger" size="small" effect="plain">已静音</el-tag>
+      <el-descriptions-item label="免打扰">
+        <el-tag v-if="channel.muted" type="danger" size="small" effect="plain">已免打扰</el-tag>
         <el-tag v-else type="success" size="small" effect="plain">正常</el-tag>
       </el-descriptions-item>
       <el-descriptions-item label="发送者白名单">{{ formatFlag(channel.sender_whitelist_mode, '仅白名单', '所有人') }}</el-descriptions-item>
@@ -54,6 +61,7 @@
         <el-empty description="暂无设备加入" />
       </template>
     </el-table>
+    </template>
   </div>
 </template>
 
@@ -62,23 +70,28 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import LoadError from '@/components/LoadError.vue'
 import { getChannelDetail } from '@/api/channels'
+import { describeRequestError } from '@/utils/request'
 import type { Channel, Device } from '@/api/types'
 import { formatTime, formatBytes, formatQuota, formatFlag, levelLabel, levelTagType } from '@/utils/format'
 
 const route = useRoute()
 const loading = ref(false)
+const loadError = ref('')
 const channel = ref<Channel | null>(null)
 const devices = ref<Device[]>([])
 
 async function fetchDetail() {
   loading.value = true
+  loadError.value = ''
+  channel.value = null
   try {
-    const res: any = await getChannelDetail(String(route.params.channelNo))
+    const res: any = await getChannelDetail(String(route.params.channelNo), { skipErrorToast: true })
     channel.value = res.channel
     devices.value = res.devices || []
   } catch (e) {
-    // 拦截器已提示错误
+    loadError.value = describeRequestError(e)
   } finally {
     loading.value = false
   }

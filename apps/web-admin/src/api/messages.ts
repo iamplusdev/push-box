@@ -1,4 +1,4 @@
-import request from '@/utils/request'
+import request, { type RequestOptions } from '@/utils/request'
 
 export interface MessageRow {
   seq: number
@@ -17,11 +17,11 @@ export interface MessageRow {
   created_at: number
 }
 
-export interface MessageSearchParams {
-  q: string
+export interface MessageQueryParams {
+  since: number
+  until: number
   channel_no?: string
   type?: string
-  since?: number
   limit?: number
 }
 
@@ -39,10 +39,13 @@ export interface TrendPoint {
   count: number
 }
 
-export function searchMessages(params: MessageSearchParams): Promise<{ count: number; messages: MessageRow[] }> {
-  return request({ url: '/admin/messages', method: 'GET', params })
+export function listMessages(
+  params: MessageQueryParams,
+  opts?: RequestOptions
+): Promise<{ count: number; messages: MessageRow[] }> {
+  return request({ url: '/admin/messages', method: 'GET', params, ...opts })
 }
 
-export function getOverview(): Promise<{ stats: OverviewStats; trend: TrendPoint[] }> {
-  return request({ url: '/admin/overview', method: 'GET' })
+export function getOverview(opts?: RequestOptions): Promise<{ stats: OverviewStats; trend: TrendPoint[] }> {
+  return request({ url: '/admin/overview', method: 'GET', ...opts })
 }

@@ -18,8 +18,8 @@
         <el-form-item>
           <el-button
             type="primary"
+            native-type="submit"
             :loading="loading"
-            @click="handleLogin"
             style="width: 100%"
           >
             登录

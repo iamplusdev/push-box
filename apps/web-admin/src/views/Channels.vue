@@ -17,7 +17,14 @@
       </template>
     </PageHeader>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :loading="loading"
+      @retry="fetchChannels"
+    />
     <el-table
+      v-else
       v-loading="loading"
       :data="paged"
       stripe
@@ -58,7 +65,7 @@
           <router-link
             :to="`/messages?channel_no=${row.channel_no}`"
             class="msg-link pb-mono"
-            title="到消息搜索里查这个频道"
+            title="到消息记录里按日期查看这个频道"
             @click.stop
           >
             {{ row.messages_24h ?? 0 }}
@@ -67,7 +74,7 @@
       </el-table-column>
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">
-          <el-tag v-if="row.muted" type="danger" size="small" effect="plain">已静音</el-tag>
+          <el-tag v-if="row.muted" type="danger" size="small" effect="plain">已免打扰</el-tag>
           <el-tag v-else type="success" size="small" effect="plain">正常</el-tag>
         </template>
       </el-table-column>
@@ -86,7 +93,7 @@
       </template>
     </el-table>
 
-    <div class="table-footer" v-if="!loading && channels.length > 0">
+    <div class="table-footer" v-if="!loading && !loadError && channels.length > 0">
       <span
         >共 {{ channels.length }} 个频道<template v-if="keyword">，筛选后 {{ filtered.length }} 个</template></span
       >
@@ -108,7 +115,19 @@
       @closed="resetCreate"
     >
       <el-alert
-        v-if="devicesLoaded && !spaceOptions.length"
+        v-if="devicesLoadError"
+        type="error"
+        :closable="false"
+        show-icon
+        title="空间列表加载失败，暂时无法选所属空间"
+      >
+        <div class="load-error-body">
+          <span>{{ devicesLoadError }}</span>
+          <el-button link type="primary" @click="fetchDevices">重试</el-button>
+        </div>
+      </el-alert>
+      <el-alert
+        v-else-if="devicesLoaded && !spaceOptions.length"
         type="warning"
         :closable="false"
         show-icon
@@ -122,7 +141,7 @@
             filterable
             placeholder="选择设备所在的空间"
             style="width: 100%"
-            :disabled="!spaceOptions.length"
+            :disabled="!!devicesLoadError || !spaceOptions.length"
           >
             <el-option
               v-for="space in spaceOptions"
@@ -157,7 +176,7 @@
         <el-button
           type="primary"
           :loading="creating"
-          :disabled="devicesLoaded && !spaceOptions.length"
+          :disabled="!!devicesLoadError || (devicesLoaded && !spaceOptions.length)"
           @click="submitCreate"
         >
           创建
@@ -205,9 +224,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import LoadError from '@/components/LoadError.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import { getChannels, createChannel, deleteChannel } from '@/api/channels'
 import { getDevices } from '@/api/devices'
+import { describeRequestError } from '@/utils/request'
 import type { Channel, Device } from '@/api/types'
 import { formatTime, levelLabel, levelTagType } from '@/utils/format'
 
@@ -218,6 +239,7 @@ const router = useRouter()
 
 const loading = ref(false)
 const channels = ref<Channel[]>([])
+const loadError = ref('')
 // 从设备页点「所属空间」过来时带上 keyword，落地即筛出该空间的频道
 const keyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
 const page = ref(1)
@@ -266,11 +288,12 @@ function handleRowClick(row: Channel) {
 
 async function fetchChannels() {
   loading.value = true
+  loadError.value = ''
   try {
-    const res: any = await getChannels()
+    const res: any = await getChannels({ skipErrorToast: true })
     channels.value = res.channels || []
   } catch (e) {
-    // 拦截器已提示错误
+    loadError.value = describeRequestError(e)
   } finally {
     loading.value = false
   }
@@ -298,6 +321,7 @@ const creating = ref(false)
 const devices = ref<Device[]>([])
 const devicesLoading = ref(false)
 const devicesLoaded = ref(false)
+const devicesLoadError = ref('')
 const createForm = reactive({ groupId: '', name: '', maxLevel: 'error', maxImages: 4 })
 const resultVisible = ref(false)
 const createdChannel = ref<{ channel_no: string; secret: string; name: string } | null>(null)
@@ -314,12 +338,13 @@ const spaceOptions = computed(() => {
 
 async function fetchDevices() {
   devicesLoading.value = true
+  devicesLoadError.value = ''
   try {
-    const res: any = await getDevices()
+    const res: any = await getDevices({ skipErrorToast: true })
     devices.value = res.devices || []
     devicesLoaded.value = true
   } catch (e) {
-    // 拦截器已提示错误
+    devicesLoadError.value = describeRequestError(e)
   } finally {
     devicesLoading.value = false
   }
@@ -400,6 +425,14 @@ onMounted(fetchChannels)
   font-size: var(--pb-font-label);
   line-height: var(--pb-line-label);
   color: var(--el-text-color-secondary);
+}
+
+.load-error-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--pb-font-small);
 }
 
 .space-count {

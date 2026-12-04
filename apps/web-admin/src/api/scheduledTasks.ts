@@ -1,9 +1,10 @@
-import request from '@/utils/request'
+import request, { type RequestOptions } from '@/utils/request'
 
-export function getScheduledTasks() {
+export function getScheduledTasks(opts?: RequestOptions) {
   return request({
     url: '/admin/scheduled-tasks',
-    method: 'GET'
+    method: 'GET',
+    ...opts
   })
 }
 

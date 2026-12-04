@@ -16,7 +16,14 @@
       </template>
     </PageHeader>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :loading="loading"
+      @retry="fetchDevices"
+    />
     <el-table
+      v-else
       v-loading="loading"
       :data="paged"
       stripe
@@ -82,7 +89,7 @@
       </template>
     </el-table>
 
-    <div class="table-footer" v-if="!loading && devices.length > 0">
+    <div class="table-footer" v-if="!loading && !loadError && devices.length > 0">
       <span
         >共 {{ devices.length }} 台设备<template v-if="keyword">，筛选后 {{ filtered.length }} 台</template></span
       >
@@ -105,7 +112,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import CopyButton from '@/components/CopyButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import LoadError from '@/components/LoadError.vue'
 import { getDevices, revokeDevice } from '@/api/devices'
+import { describeRequestError } from '@/utils/request'
 import type { Device } from '@/api/types'
 import { formatTime } from '@/utils/format'
 
@@ -116,6 +125,7 @@ const router = useRouter()
 
 const loading = ref(false)
 const devices = ref<Device[]>([])
+const loadError = ref('')
 const keyword = ref('')
 const page = ref(1)
 
@@ -160,11 +170,12 @@ function handleRowClick(row: Device) {
 
 async function fetchDevices() {
   loading.value = true
+  loadError.value = ''
   try {
-    const res: any = await getDevices()
+    const res: any = await getDevices({ skipErrorToast: true })
     devices.value = res.devices || []
   } catch (e) {
-    // 拦截器已提示错误
+    loadError.value = describeRequestError(e)
   } finally {
     loading.value = false
   }

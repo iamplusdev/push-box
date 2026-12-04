@@ -48,6 +48,11 @@ const router = createRouter({
           component: () => import('@/views/MessageSearch.vue')
         }
       ]
+    },
+    // 地址打错/旧链接：原来会停在空白页，收回到概览（未登录的话守卫会接着送去登录）
+    {
+      path: '/:pathMatch(.*)*',
+      redirect: '/dashboard'
     }
   ]
 })

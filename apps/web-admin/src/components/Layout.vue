@@ -23,8 +23,8 @@
           <span>设备管理</span>
         </el-menu-item>
         <el-menu-item index="/messages">
-          <el-icon><Search /></el-icon>
-          <span>消息搜索</span>
+          <el-icon><Calendar /></el-icon>
+          <span>消息记录</span>
         </el-menu-item>
         <el-menu-item index="/scheduled-tasks">
           <el-icon><Timer /></el-icon>
@@ -47,7 +47,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Odometer, Message, Cellphone, Search, SwitchButton, Timer } from '@element-plus/icons-vue'
+import { Odometer, Message, Cellphone, Calendar, SwitchButton, Timer } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -175,9 +175,12 @@ function handleLogout() {
   margin-right: 0;
 }
 
+/* flex 子项的 min-width 默认是 auto：内容（图表、长表格）的固有宽度会把
+   main 撑出视口，右侧整列被裁掉。给 0 让它老老实实收缩，宽内容自己在内部滚动。 */
 .layout-main {
   background: #f5f7fa;
   padding: 20px;
+  min-width: 0;
 }
 
 @media (max-width: 767px) {

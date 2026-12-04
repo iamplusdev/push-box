@@ -29,7 +29,14 @@
       </template>
     </PageHeader>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :loading="loading"
+      @retry="fetchTasks"
+    />
     <el-table
+      v-else
       v-loading="loading"
       :data="paged"
       stripe
@@ -160,7 +167,7 @@
       </template>
     </el-table>
 
-    <div class="table-footer" v-if="!loading && tasks.length > 0">
+    <div class="table-footer" v-if="!loading && !loadError && tasks.length > 0">
       <span
         >共 {{ tasks.length }} 条定时任务<template v-if="keyword || categoryFilter"
           >，筛选后 {{ filtered.length }} 条</template
@@ -242,8 +249,12 @@
                   :value="c.channel_no"
                 />
               </el-select>
-              <div v-if="channels.length === 0" class="field-hint">
-                还没有任何频道：管理台暂无建频道入口，先用 <code>POST /api/v1/admin/channels</code> 建一个再回来
+              <div v-if="channelsLoadError" class="field-hint field-hint-error">
+                {{ channelsLoadError }}
+                <el-button link type="primary" size="small" @click="fetchChannels">重试</el-button>
+              </div>
+              <div v-else-if="channels.length === 0" class="field-hint">
+                还没有任何频道：先到「频道管理」新建一个，再回来选目标频道
               </div>
             </el-form-item>
             <el-form-item label="标题">
@@ -546,6 +557,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import LoadError from '@/components/LoadError.vue'
 import {
   getScheduledTasks,
   getScheduledTask,
@@ -561,13 +573,16 @@ import type { ScheduledTaskInput, ScheduledTaskPreview } from '@/api/scheduledTa
 import { getChannels } from '@/api/channels'
 import type { Channel, ScheduledTask } from '@/api/types'
 import { formatInZone, formatTime, levelLabel, levelTagType } from '@/utils/format'
+import { describeRequestError } from '@/utils/request'
 
 const PAGE_SIZE = 20
 
 const loading = ref(false)
+const loadError = ref('')
 const saving = ref(false)
 const tasks = ref<ScheduledTask[]>([])
 const channels = ref<Channel[]>([])
+const channelsLoadError = ref('')
 const keyword = ref('')
 const categoryFilter = ref('')
 /** 默认保持服务端的"新任务在前"；切到 next 时把停用任务沉底。 */
@@ -1219,22 +1234,24 @@ watch(
 
 async function fetchTasks() {
   loading.value = true
+  loadError.value = ''
   try {
-    const res: any = await getScheduledTasks()
+    const res: any = await getScheduledTasks({ skipErrorToast: true })
     tasks.value = res.tasks || []
   } catch (e) {
-    // 拦截器已提示错误
+    loadError.value = describeRequestError(e)
   } finally {
     loading.value = false
   }
 }
 
 async function fetchChannels() {
+  channelsLoadError.value = ''
   try {
-    const res: any = await getChannels()
+    const res: any = await getChannels({ skipErrorToast: true })
     channels.value = res.channels || []
   } catch (e) {
-    // 拦截器已提示错误
+    channelsLoadError.value = describeRequestError(e)
   }
 }
 
@@ -1740,6 +1757,10 @@ onMounted(() => {
   font-size: var(--pb-font-label);
   line-height: var(--pb-line-label);
   color: var(--el-text-color-secondary);
+}
+
+.field-hint-error {
+  color: var(--el-color-danger);
 }
 
 .variables {

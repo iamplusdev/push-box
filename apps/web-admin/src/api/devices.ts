@@ -1,9 +1,10 @@
-import request from '@/utils/request'
+import request, { type RequestOptions } from '@/utils/request'
 
-export function getDevices() {
+export function getDevices(opts?: RequestOptions) {
   return request({
     url: '/admin/devices',
-    method: 'GET'
+    method: 'GET',
+    ...opts
   })
 }
 

@@ -6,10 +6,17 @@
       </template>
     </PageHeader>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :loading="loading"
+      @retry="fetchOverview"
+    />
+    <template v-else>
     <el-row :gutter="16" class="stat-row">
-      <!-- 手机上一卡一行、窄屏两列、桌面四列：统计卡是纯数字，窄屏压成 1/6 宽谁都读不了。
+      <!-- 手机 2×2、窄屏两列、桌面四列：统计卡是纯数字，再窄就只剩两列还能读。
            每张卡都是去对应列表的入口——数字看完要能顺着点进去 -->
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <router-link to="/channels" class="stat-link">
           <el-card shadow="hover" class="stat-card">
             <div class="stat-num">{{ stats.active_channels }}<span class="stat-sub">/ {{ stats.total_channels }}</span></div>
@@ -17,7 +24,7 @@
           </el-card>
         </router-link>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <router-link to="/devices" class="stat-link">
           <el-card shadow="hover" class="stat-card">
             <div class="stat-num">{{ stats.active_devices }}<span class="stat-sub">/ {{ stats.total_devices }}</span></div>
@@ -25,7 +32,7 @@
           </el-card>
         </router-link>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <router-link to="/messages" class="stat-link">
           <el-card shadow="hover" class="stat-card">
             <div class="stat-num">{{ stats.messages_today }}</div>
@@ -33,7 +40,7 @@
           </el-card>
         </router-link>
       </el-col>
-      <el-col :xs="24" :sm="12" :md="6">
+      <el-col :xs="12" :sm="12" :md="6">
         <router-link to="/messages" class="stat-link">
           <el-card shadow="hover" class="stat-card">
             <div class="stat-num">{{ stats.live_messages }}</div>
@@ -58,6 +65,7 @@
         </el-button>
       </el-empty>
     </el-card>
+    </template>
   </div>
 </template>
 
@@ -66,10 +74,13 @@ import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import * as echarts from 'echarts'
 import PageHeader from '@/components/PageHeader.vue'
+import LoadError from '@/components/LoadError.vue'
 import { getOverview, type OverviewStats, type TrendPoint } from '@/api/messages'
+import { describeRequestError } from '@/utils/request'
 
 const router = useRouter()
 const loading = ref(false)
+const loadError = ref('')
 const chartEl = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null
 
@@ -112,14 +123,18 @@ function handleResize() {
 
 async function fetchOverview() {
   loading.value = true
+  loadError.value = ''
   try {
-    const res = await getOverview()
+    const res = await getOverview({ skipErrorToast: true })
     stats.value = res.stats
     trend.value = res.trend || []
     await nextTick()
     renderChart()
   } catch (e) {
-    // 拦截器已提示错误
+    loadError.value = describeRequestError(e)
+    // 错误行会把图表容器整个换掉；旧实例指向已脱离文档的节点，重试时必须重建
+    chart?.dispose()
+    chart = null
   } finally {
     loading.value = false
   }

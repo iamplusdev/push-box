@@ -1,16 +1,18 @@
-import request from '@/utils/request'
+import request, { type RequestOptions } from '@/utils/request'
 
-export function getChannels() {
+export function getChannels(opts?: RequestOptions) {
   return request({
     url: '/admin/channels',
-    method: 'GET'
+    method: 'GET',
+    ...opts
   })
 }
 
-export function getChannelDetail(channelNo: string) {
+export function getChannelDetail(channelNo: string, opts?: RequestOptions) {
   return request({
     url: `/admin/channels/${channelNo}`,
-    method: 'GET'
+    method: 'GET',
+    ...opts
   })
 }
 
