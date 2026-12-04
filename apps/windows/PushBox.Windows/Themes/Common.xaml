@@ -260,6 +260,38 @@
         </Setter>
     </Style>
 
+    <!-- 日期筛选胶囊：筛着某一天时挂在顶栏。浅绿底 + 主色字，比原来那条"只看 12月3日 ✕"的白底描边
+         更像一颗筛选器；悬停/按下用 Accent 那两档 tint，深浅两套都跟 token 走 -->
+    <Style x:Key="Button.FilterChip" TargetType="Button">
+        <Setter Property="Height" Value="26" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+        <Setter Property="Foreground" Value="{DynamicResource Accent}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusVisualStyle" Value="{DynamicResource Focus.Visual}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Bd" Background="{DynamicResource Bg.AccentTint}" CornerRadius="13"
+                            Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Btn.Accent.Pressed}" />
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Btn.Accent.Pressed}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 键盘焦点框：2px Accent 内描边。会话行原来把 FocusVisualStyle 置成 null，
          Tab 过去完全看不出焦点停在哪；这条替代 WPF 默认那圈点线，深浅两套都用主色 -->
     <Style x:Key="Focus.Visual">

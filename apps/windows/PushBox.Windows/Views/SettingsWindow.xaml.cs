@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using PushBox.Windows.Data;
 using PushBox.Windows.Logging;
 using PushBox.Windows.Net;
@@ -77,6 +76,7 @@ public partial class SettingsWindow : Window
         _logout = logout;
         InitializeComponent();
         TitleBarTheme.Follow(this);
+        Confirm = (question, detail) => ConfirmWindow.Ask(this, question, detail);
         // 写死的 900×640 在 1366×768@150% 的可见区（约 910×512）里放不下，开窗就把底下那排按钮推到屏幕外。
         // MinHeight 460 会把夹出来的值再顶回来一点，所以只保证"不比工作区更大"，不保证"刚好塞得下 460"
         WindowPlacement.FitToWorkArea(this);
@@ -97,12 +97,19 @@ public partial class SettingsWindow : Window
         ? "channels"
         : DevicesPanel.Visibility == Visibility.Visible
             ? "devices"
-            : NotifyPanel.Visibility == Visibility.Visible ? "notify" : "about";
+            : NotifyPanel.Visibility == Visibility.Visible
+                ? "notify"
+                : ShortcutsPanel.Visibility == Visibility.Visible ? "shortcuts" : "about";
 
     public int ProbeChannelCount => _channels.Count;
     public bool ProbeGovernanceVisible => GovernanceCard.Visibility == Visibility.Visible;
     public bool ProbeSendersVisible => SendersCard.Visibility == Visibility.Visible;
     public string ProbeNotice => ChannelNotice.Text;
+
+    /// <summary>提示条这一句是"没成"还是"成了"：两者都写在这一格，颜色是唯一的分界。</summary>
+    public string ProbeNoticeTone => _noticeTone;
+
+    private string _noticeTone = "none";
     public bool ProbeFilterOnlyChecked => FilterOnly.IsChecked == true;
     public string ProbeFilterLabel => FilterOnlyLabel.Text;
     public string ProbeFilterWarning => FilterWarning.Text;
@@ -114,12 +121,45 @@ public partial class SettingsWindow : Window
     public string ProbeLogPath => LogPathText.Text;
     public IReadOnlyList<string> ProbeLevelsNow => GovLevel.Items.Cast<string>().ToList();
 
+    /// <summary>
+    /// 频道那一格的提示按含义取色：失败红、提醒橙、做成绿。原来一律红，连"已退出频道"
+    /// 这种成功回执也像在报错；三种颜色分别落在 <c>Level.Error</c> / <c>Level.Warning</c> / <c>Accent</c>。
+    /// </summary>
+    private void NoticeError(string? text) => SetNotice(text, "error", "Level.Error");
+
+    private void NoticeWarn(string? text) => SetNotice(text, "warn", "Level.Warning");
+
+    private void NoticeOk(string? text) => SetNotice(text, "ok", "Accent");
+
+    private void NoticeClear() => SetNotice(null, "none", "Level.Error");
+
+    /// <summary>设备那一格只有失败与"这一步做不了"两类话：后者是提醒而不是错误，用橙色。</summary>
+    private void DeviceError(string? text) => SetDeviceNotice(text, "Level.Error");
+
+    private void DeviceWarn(string text) => SetDeviceNotice(text, "Level.Warning");
+
+    private void DeviceClear() => SetDeviceNotice(null, "Level.Error");
+
+    private void SetDeviceNotice(string? text, string brushKey)
+    {
+        DeviceNotice.Text = text ?? string.Empty;
+        DeviceNotice.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+    }
+
+    private void SetNotice(string? text, string tone, string brushKey)
+    {
+        ChannelNotice.Text = text ?? string.Empty;
+        // 用资源引用而不是 FindResource：用例里没有 App 资源字典（和 XAML 里的 DynamicResource 同一条路）
+        ChannelNotice.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+        _noticeTone = string.IsNullOrEmpty(text) ? "none" : tone;
+    }
+
     // ---- 导航 ----------------------------------------------------------------------------------------
 
     private void OnNavChanged(object sender, RoutedEventArgs e) => ShowPanel((sender as RadioButton)?.Tag as string);
 
     /// <summary>
-    /// Alt+1..4 直接跳那一页、Esc 关窗。左侧导航是中文标签，挂 AccessKey 没有意义
+    /// Alt+1..5 直接跳那一页、Esc 关窗。左侧导航是中文标签，挂 AccessKey 没有意义
     /// （Alt+汉字在标准键盘上按不出来），所以用数字组合键；快捷键只改 RadioButton 的选中，
     /// 换页仍然走 <see cref="OnNavChanged"/> 那一条，不另开一套状态。
     /// </summary>
@@ -139,6 +179,7 @@ public partial class SettingsWindow : Window
             Key.D2 or Key.NumPad2 => NavDevices,
             Key.D3 or Key.NumPad3 => NavNotify,
             Key.D4 or Key.NumPad4 => NavAbout,
+            Key.D5 or Key.NumPad5 => NavShortcuts,
             _ => null
         };
         if (target is null) return;
@@ -158,6 +199,7 @@ public partial class SettingsWindow : Window
         DevicesPanel.Visibility = which == "devices" ? Visibility.Visible : Visibility.Collapsed;
         NotifyPanel.Visibility = which == "notify" ? Visibility.Visible : Visibility.Collapsed;
         AboutPanel.Visibility = which == "about" ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutsPanel.Visibility = which == "shortcuts" ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // ---- 装载 ----------------------------------------------------------------------------------------
@@ -173,7 +215,7 @@ public partial class SettingsWindow : Window
         var result = await _model.ChannelsAsync();
         if (!result.Ok)
         {
-            ChannelNotice.Text = result.Error;
+            NoticeError(result.Error);
             return;
         }
 
@@ -197,13 +239,13 @@ public partial class SettingsWindow : Window
         var result = await _model.DevicesAsync();
         if (!result.Ok)
         {
-            DeviceNotice.Text = result.Error;
+            DeviceError(result.Error);
             return;
         }
 
         DeviceList.ItemsSource = result.Value;
         DeviceEmpty.Visibility = result.Value!.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        DeviceNotice.Text = string.Empty;
+        DeviceClear();
     }
 
     private void OnReloadChannels(object sender, RoutedEventArgs e) => _ = Run(async () =>
@@ -258,11 +300,11 @@ public partial class SettingsWindow : Window
         var created = await _model.CreateChannelAsync(NewChannelName.Text);
         if (!created.Ok)
         {
-            ChannelNotice.Text = created.Error;
+            NoticeError(created.Error);
             return;
         }
 
-        ChannelNotice.Text = string.Empty;
+        NoticeClear();
         NewChannelName.Text = string.Empty;
         ShowIssued(created.Value!);
         await RefreshChannelsAsync();
@@ -272,7 +314,8 @@ public partial class SettingsWindow : Window
     private void OnJoinChannel(object sender, RoutedEventArgs e) => _ = Run(async () =>
     {
         var joined = await _model.JoinChannelAsync(JoinNo.Text, JoinSecret.Text);
-        ChannelNotice.Text = joined.Ok ? joined.Value! : joined.Error;
+        if (joined.Ok) NoticeOk(joined.Value!);
+        else NoticeError(joined.Error);
         if (!joined.Ok) return;
         JoinNo.Text = string.Empty;
         JoinSecret.Text = string.Empty;
@@ -284,12 +327,12 @@ public partial class SettingsWindow : Window
     {
         if (ChannelList.SelectedItem is not ChannelRow row)
         {
-            ChannelNotice.Text = "先在下面列表里选中一条频道";
+            NoticeWarn("先在下面列表里选中一条频道");
             return;
         }
 
         JoinNo.Text = row.ChannelNo;
-        ChannelNotice.Text = string.Empty;
+        NoticeClear();
     }
 
     private void OnLeaveChannel(object sender, RoutedEventArgs e)
@@ -310,7 +353,8 @@ public partial class SettingsWindow : Window
         return Run(async () =>
         {
             var done = await _model.LeaveChannelAsync(channelNo);
-            ChannelNotice.Text = done.Ok ? done.Value! : done.Error;
+            if (done.Ok) NoticeOk(done.Value!);
+            else NoticeError(done.Error);
             if (done.Ok) await RefreshChannelsAsync();
         });
     }
@@ -325,7 +369,7 @@ public partial class SettingsWindow : Window
             var done = await _model.SetSubscriptionModeAsync(want);
             if (!done.Ok)
             {
-                ChannelNotice.Text = done.Error;
+                NoticeError(done.Error);
                 // 服务端没认下这一档就把勾放回原样：屏幕上的勾必须等于服务器里的那一列
                 _filterLoading = true;
                 FilterOnly.IsChecked = _subscribedOnly;
@@ -347,7 +391,8 @@ public partial class SettingsWindow : Window
         _ = Run(async () =>
         {
             var saved = await _model.SaveGovernanceAsync(row.ChannelNo, patch);
-            ChannelNotice.Text = saved.Ok ? string.Empty : saved.Error;
+            if (saved.Ok) NoticeClear();
+            else NoticeError(saved.Error);
             if (saved.Ok) await RefreshChannelsAsync();
         });
     }
@@ -361,7 +406,7 @@ public partial class SettingsWindow : Window
             var rotated = await _model.RotateSecretAsync(row.ChannelNo);
             if (!rotated.Ok)
             {
-                ChannelNotice.Text = rotated.Error;
+                NoticeError(rotated.Error);
                 return;
             }
 
@@ -378,7 +423,7 @@ public partial class SettingsWindow : Window
             var swapped = await _model.ResetChannelNoAsync(row.ChannelNo);
             if (!swapped.Ok)
             {
-                ChannelNotice.Text = swapped.Error;
+                NoticeError(swapped.Error);
                 return;
             }
 
@@ -396,7 +441,8 @@ public partial class SettingsWindow : Window
         _ = Run(async () =>
         {
             var done = await _model.ArchiveChannelAsync(row.ChannelNo);
-            ChannelNotice.Text = done.Ok ? string.Empty : done.Error;
+            if (done.Ok) NoticeClear();
+            else NoticeError(done.Error);
             if (done.Ok) await RefreshChannelsAsync();
         });
     }
@@ -409,7 +455,8 @@ public partial class SettingsWindow : Window
         _ = Run(async () =>
         {
             var done = await _model.ClearChannelAsync(row.ChannelNo);
-            ChannelNotice.Text = done.Ok ? string.Empty : done.Error;
+            if (done.Ok) NoticeClear();
+            else NoticeError(done.Error);
         });
     }
 
@@ -419,7 +466,8 @@ public partial class SettingsWindow : Window
         _ = Run(async () =>
         {
             var report = await _model.CapacityAsync(row.ChannelNo);
-            ChannelNotice.Text = report.Ok ? report.Value! : report.Error;
+            if (report.Ok) NoticeOk(report.Value!);
+            else NoticeError(report.Error);
         });
     }
 
@@ -462,7 +510,7 @@ public partial class SettingsWindow : Window
         var result = await _model.SendersAsync(row.ChannelNo);
         if (!result.Ok)
         {
-            ChannelNotice.Text = result.Error;
+            NoticeError(result.Error);
             return;
         }
 
@@ -481,11 +529,11 @@ public partial class SettingsWindow : Window
             var done = await _model.PutSenderAsync(row.ChannelNo, SenderIdInput.Text, true);
             if (!done.Ok)
             {
-                ChannelNotice.Text = done.Error;
+                NoticeError(done.Error);
                 return;
             }
 
-            ChannelNotice.Text = string.Empty;
+            NoticeClear();
             SenderIdInput.Text = string.Empty;
             await RefreshSendersAsync(row);
         });
@@ -499,7 +547,7 @@ public partial class SettingsWindow : Window
             var done = await _model.PutSenderAsync(row.ChannelNo, entry.SenderId, !entry.Enabled);
             if (!done.Ok)
             {
-                ChannelNotice.Text = done.Error;
+                NoticeError(done.Error);
                 return;
             }
 
@@ -514,7 +562,7 @@ public partial class SettingsWindow : Window
         if (DeviceList.SelectedItem is not DeviceRow row) return;
         if (!row.CanRevoke)
         {
-            DeviceNotice.Text = row.Revoked ? "这台已经吊销过了" : "不能吊销本机";
+            DeviceWarn(row.Revoked ? "这台已经吊销过了" : "不能吊销本机");
             return;
         }
 
@@ -523,7 +571,8 @@ public partial class SettingsWindow : Window
         _ = Run(async () =>
         {
             var done = await _model.RevokeDeviceAsync(row.DeviceId);
-            DeviceNotice.Text = done.Ok ? string.Empty : done.Error;
+            if (done.Ok) DeviceClear();
+            else DeviceError(done.Error);
             if (done.Ok) await RefreshDevicesAsync();
         });
     }
@@ -536,11 +585,11 @@ public partial class SettingsWindow : Window
             var rotated = await _model.RotateRecoveryCodeAsync();
             if (!rotated.Ok)
             {
-                DeviceNotice.Text = rotated.Error;
+                DeviceError(rotated.Error);
                 return;
             }
 
-            DeviceNotice.Text = string.Empty;
+            DeviceClear();
             _recovery = rotated.Value;
             RecoveryText.Text = rotated.Value!;
             RecoveryHint.Text = SettingsModel.RecoveryOnceHint;
@@ -706,7 +755,7 @@ public partial class SettingsWindow : Window
         {
             // 到这里只剩没被 SettingsModel 包住的那一类（比如取身份时 DPAPI 打不开）。
             // 屏幕上说的是这一句人话，日志里只留类型名（§13/§14）
-            ChannelNotice.Text = Outcome<string>.Describe(e);
+            NoticeError(Outcome<string>.Describe(e));
         }
         finally
         {
@@ -729,12 +778,10 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// 二次确认的落点。做成可替换的委托而不是直接调 <see cref="MessageBox"/>：
-    /// 用例要能钉住"取消的时候一个请求都不发"，而 MessageBox 会把测试线程挂在等人点上。
+    /// 二次确认的落点。做成可替换的委托而不是直接开窗：用例要能钉住"取消的时候一个请求都不发"，
+    /// 而模态框会把测试线程挂在等人点上。默认实现与主窗共用同一扇跟主题的 <see cref="ConfirmWindow"/>。
     /// </summary>
-    public Func<string, string, bool> Confirm { get; set; } = (question, detail) =>
-        MessageBox.Show(question + "\n\n" + detail, "PushBox 设置", MessageBoxButton.YesNo,
-            MessageBoxImage.Warning) == MessageBoxResult.Yes;
+    public Func<string, string, bool> Confirm { get; set; }
 
     /// <summary>§7.3 退出空间：这一页只负责问一句，停引擎、关库、删文件、换窗口都由装配层做。</summary>
     private void OnLogout(object sender, RoutedEventArgs e)

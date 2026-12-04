@@ -111,7 +111,7 @@ public sealed class SettingsWindowTest : IDisposable
         Assert.Contains("60 条/分", row.SummaryText);
         Assert.Contains("强制校验 sender", row.SummaryText);
         Assert.Contains("只允许白名单", row.SummaryText);
-        Assert.DoesNotContain("频道静默", row.SummaryText);
+        Assert.DoesNotContain("频道免打扰", row.SummaryText);
         // §5.2 加入是设备级的：这一行的徽章说的是"这台电脑"，不是"这个频道"
         Assert.Equal("未加入", row.SubscriptionBadge);
         Assert.Contains("只接收已加入的频道", row.SubscriptionText);
@@ -423,6 +423,8 @@ public sealed class SettingsWindowTest : IDisposable
             Sta.PumpUntil(() => window.ProbeNotice == "已退出频道");
 
             Assert.Equal("已退出频道", window.ProbeNotice);
+            // 成功回执不能穿错误红：这一格同时承载失败与"办成了"，颜色是唯一的分界
+            Assert.Equal("ok", window.ProbeNoticeTone);
             Assert.Single(handler.Requests.Where(IsLeave));
             window.Close();
         });
@@ -444,6 +446,10 @@ public sealed class SettingsWindowTest : IDisposable
             Assert.Equal("devices", window.ProbePanel);
             window.ShowPanel("notify");
             Assert.Equal("notify", window.ProbePanel);
+            window.ShowPanel("about");
+            Assert.Equal("about", window.ProbePanel);
+            window.ShowPanel("shortcuts");
+            Assert.Equal("shortcuts", window.ProbePanel);
             window.ShowPanel("channels");
             Assert.Equal("channels", window.ProbePanel);
 

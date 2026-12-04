@@ -14,7 +14,45 @@
         <views:TokenBrushConverter x:Key="TokenBrush" />
         <views:NullOrEmptyToVisibilityConverter x:Key="HasValue" />
 
-        <!-- 会话行的选中态：整条铺 Accent（§9.1 的微信口径），hover 比列表底色浅一档。
+        <!-- 日期浮层里的"一天"：用 RadioButton 是为了选中态与组内互斥都是白拿的。
+             选中填主色、字换 OnAccent；有消息的天由窗口把字体加粗，空的那天保持常规。
+             样式挂在窗口资源里而不是主题字典里：浮层的日子是按月现搭的（代码要 FindResource），
+             而没有 Application 的用例世界只有窗口这一层资源可用 -->
+        <Style x:Key="Calendar.Day" TargetType="RadioButton">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="{x:Static controls:MarkdownStyle.SmallSize}" />
+            <Setter Property="FontFamily" Value="{StaticResource Font.UI}" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Focus.Visual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="7" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Btn.Ghost.Hover}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Accent}" />
+                                <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 会话行的选中态：整条铺 Accent（§9.1 的微信口径），hover 用 Btn.Ghost.Hover，
+             在浅色与深色下都比列表底"浮起一档"——原来写死 Bg.Page，深色档里比列表底更暗，方向反了。
              颜色一律走 token，深色主题换字典时这一行才会跟着反色。
              焦点框也走 token：这一行原来把 FocusVisualStyle 置空，键盘走过去看不出焦点在哪。 -->
         <Style x:Key="ConversationRowStyle" TargetType="ListBoxItem">
@@ -36,7 +74,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Bg.Page}" />
+                                <Setter TargetName="Shell" Property="Background" Value="{DynamicResource Btn.Ghost.Hover}" />
                             </Trigger>
                             <!-- 后声明的触发器覆盖先声明的，所以选中态压得住 hover。
                                  选中底是比列表深一档的灰（微信 PC 那档），整行染绿太吵；
@@ -49,6 +87,54 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <!-- 会话行 hover 才露出的「更多」。Button.Icon 住在 Application 资源里，用例的窗口不建 App，
+             BasedOn 的静态引用会解析失败，所以这里落一份自包含的图标按钮样式；
+             Visibility 也放在这里：鼠标悬停或键盘焦点落在该行时出现。 -->
+        <Style x:Key="RowMoreButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Visibility" Value="Hidden" />
+            <Setter Property="FontFamily" Value="{DynamicResource Font.Icon}" />
+            <Setter Property="Foreground" Value="{DynamicResource Fg.Secondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{DynamicResource Focus.Visual}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Btn.Ghost.Hover}" />
+                                <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Btn.Ghost.Pressed}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger
+                    Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                    Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger
+                    Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                    Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger
+                    Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                    Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- §9.2 的会话行：行高 64、头像 44 圆角 6（微信式方圆形，不是正圆）、左内边距 16 右 8、
@@ -121,14 +207,36 @@
                                                  TextTrimming="CharacterEllipsis" ToolTip="{Binding Summary}"
                                                  Foreground="{DynamicResource Fg.Secondary}" />
                     </Grid>
-                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"
-                                Margin="10,0,0,0">
-                        <TextBlock Text="{Binding ClockText}" Style="{DynamicResource Text.Label}"
-                                   HorizontalAlignment="Right"
-                                   Foreground="{DynamicResource Fg.Secondary}" />
-                        <TextBlock Text="{Binding UnreadText}" Style="{DynamicResource Text.Small}"
-                                   HorizontalAlignment="Right" Margin="0,2,0,0"
-                                   Foreground="{DynamicResource Badge.Unread}" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                                HorizontalAlignment="Right" Margin="10,0,0,0">
+                        <!-- 时间与未读数在 hover 时让位给「更多」：右键菜单里的五项对新用户不可见，
+                             这里给一个看得见的入口（选中或键盘焦点落在这行时也会出现）。
+                             按钮始终占位（Hidden），hover 时时间收起才不会左右跳。 -->
+                        <StackPanel x:Name="RowMeta">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger
+                                            Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}"
+                                            Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="{Binding ClockText}" Style="{DynamicResource Text.Label}"
+                                       HorizontalAlignment="Right"
+                                       Foreground="{DynamicResource Fg.Secondary}" />
+                            <TextBlock Text="{Binding UnreadText}" Style="{DynamicResource Text.Small}"
+                                       HorizontalAlignment="Right" Margin="0,2,0,0"
+                                       Foreground="{DynamicResource Badge.Unread}" />
+                        </StackPanel>
+                        <Button x:Name="RowMore" Content="&#xE712;" Width="24" Height="24"
+                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Style="{StaticResource RowMoreButtonStyle}"
+                                AutomationProperties.Name="会话操作"
+                                ToolTip="置顶、免打扰、重命名、设头像、清空"
+                                Click="OnConversationMoreClick" />
                     </StackPanel>
                 </Grid>
                 <!-- 分割线起于文本 x：外层已吃掉 16 的页边距，所以这里缩进 44 + 10 -->
@@ -202,6 +310,10 @@
                                 FontSize="{x:Static controls:MarkdownStyle.H2Size}"
                                 AutomationProperties.Name="设置"
                                 ToolTip="设置（Alt+S）" Click="OnOpenSettings" />
+                        <TextBlock Text="设置" Style="{DynamicResource Text.Label}"
+                                   Margin="0,2,0,0" TextAlignment="Center"
+                                   Foreground="{DynamicResource Fg.Secondary}"
+                                   IsHitTestVisible="False" />
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -290,20 +402,37 @@
                     <!-- 按日期翻历史：只按本地时区的自然日筛，不搜正文。筛着的时候左边多一颗
                          "只看 12月3日 ✕"的胶囊，点它直接回全部消息 -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="DateFilterChip" Visibility="Collapsed" Margin="0,0,8,0"
-                                Style="{DynamicResource Button.Pill}" Click="OnClearDateFilter"
-                                AutomationProperties.Name="清除日期筛选">
-                            <TextBlock x:Name="DateFilterChipText"
-                                       Style="{DynamicResource Text.Small}"
-                                       Foreground="{DynamicResource Accent}" />
+                        <Button x:Name="DateFilterChip" Visibility="Collapsed" Margin="0,0,6,0"
+                                Style="{DynamicResource Button.FilterChip}" Click="OnClearDateFilter"
+                                AutomationProperties.Name="清除日期筛选"
+                                ToolTip="清除筛选，查看全部消息">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE787;" FontFamily="{DynamicResource Font.Icon}"
+                                           FontSize="{x:Static controls:MarkdownStyle.LabelSize}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="DateFilterChipText" Margin="6,0,0,0"
+                                           Style="{DynamicResource Text.Small}" VerticalAlignment="Center" />
+                                <TextBlock Text="&#xE711;" FontFamily="{DynamicResource Font.Icon}"
+                                           FontSize="{x:Static controls:MarkdownStyle.LabelSize}" Margin="8,1,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
                         </Button>
-                        <Button x:Name="DateFilterButton" Content="&#xE787;" Width="28" Height="28"
+                        <Button x:Name="DateFilterButton" Height="28" Padding="10,0"
                                 Style="{DynamicResource Button.Icon}" Visibility="Collapsed"
-                                FontSize="{x:Static controls:MarkdownStyle.H3Size}"
                                 Click="OnDateFilterClicked"
                                 AutomationProperties.Name="按日期查看"
-                                ToolTip="按日期查看（Ctrl+G）" />
+                                ToolTip="按日期查看（Ctrl+G）">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="&#xE787;" FontFamily="{DynamicResource Font.Icon}"
+                                           FontSize="{x:Static controls:MarkdownStyle.SmallSize}" VerticalAlignment="Center" />
+                                <TextBlock Text="按日期" Margin="6,0,0,0"
+                                           Style="{DynamicResource Text.Small}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
+
+                    <!-- 日期浮层不在这一格里：见 Body 最上面那层 DateOverlay。原来用的是 WPF Popup，
+                         它在离屏窗口（用例里那棵树没有真实 PresentationSource）上会自己捞鼠标捕获，
+                         开完一次整条 STA 线就卡住——2026-12-04 实测挂在那。改成窗口内的一层遮罩，
+                         点击落在卡片外就收起，行为一样但不建弹出窗口。 -->
                 </Grid>
                 <!-- 顶栏与消息流之间这条线，左栏、会话列表各自都有一条竖向的，这一格横向补齐 -->
                 <Border Grid.Row="0" Height="1" VerticalAlignment="Bottom"
@@ -403,6 +532,12 @@
                                     Margin="0,16,0,0" HorizontalAlignment="Center"
                                     Style="{DynamicResource Button.Accent}"
                                     Click="OnChannelsFromEmpty" />
+                            <!-- 快捷键原来只写在 tooltip 里：不悬停就永远不知道有。空态是新用户停得最久的一屏，
+                                 一行小字比设置页里的一整页更容易被看见 -->
+                            <TextBlock Text="快捷键：Alt+S 设置 · Alt+← 返回 · Ctrl+G 按日期查看"
+                                       Style="{DynamicResource Text.Small}" Margin="0,16,0,0"
+                                       HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource Fg.Secondary}" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -417,6 +552,80 @@
                     <TextBlock x:Name="NewBelowText" Style="{DynamicResource Text.Small}"
                                Foreground="{DynamicResource Accent}" />
                 </Button>
+            </Grid>
+
+            <!-- 日期浮层：和后台、Android 同款的一页月历。只选"哪一天"，选完立刻筛，
+                 连"确定"都不用点；底部留"今天"与筛着时的"查看全部消息"两个快捷出口。
+                 遮罩铺满 Body（含左栏）：点卡片以外任何地方都收起，和 Popup 的 StaysOpen=False 同效 -->
+            <Grid x:Name="DateOverlay" Grid.ColumnSpan="4" Panel.ZIndex="10"
+                  Background="Transparent" Visibility="Collapsed"
+                  MouseLeftButtonDown="OnDateOverlayBackdrop">
+                <Border x:Name="DatePickerCard" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,44,12,0" Width="276"
+                        Background="{DynamicResource Bg.Elevated}"
+                        BorderBrush="{DynamicResource Divider}" BorderThickness="1"
+                        CornerRadius="10" Padding="14,12,14,10" SnapsToDevicePixels="True">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.20" Color="Black" />
+                    </Border.Effect>
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Button x:Name="DatePrevMonth" Content="&#xE76B;" Width="26" Height="26"
+                                    FontSize="{x:Static controls:MarkdownStyle.LabelSize}"
+                                    HorizontalAlignment="Left"
+                                    Style="{DynamicResource Button.Icon}"
+                                    Click="OnDatePrevMonth"
+                                    AutomationProperties.Name="上个月"
+                                    ToolTip="上个月" />
+                            <TextBlock x:Name="DateMonthTitle" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Style="{DynamicResource Text.H3}"
+                                       Foreground="{DynamicResource Fg.Primary}" />
+                            <Button x:Name="DateNextMonth" Content="&#xE76C;" Width="26" Height="26"
+                                    FontSize="{x:Static controls:MarkdownStyle.LabelSize}"
+                                    HorizontalAlignment="Right"
+                                    Style="{DynamicResource Button.Icon}"
+                                    Click="OnDateNextMonth"
+                                    AutomationProperties.Name="下个月"
+                                    ToolTip="下个月" />
+                        </Grid>
+                        <UniformGrid Columns="7" Margin="0,0,0,2">
+                            <TextBlock Text="一" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="二" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="三" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="四" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="五" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="六" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                            <TextBlock Text="日" Style="{DynamicResource Text.Label}"
+                                       Foreground="{DynamicResource Fg.Secondary}"
+                                       HorizontalAlignment="Center" />
+                        </UniformGrid>
+                        <UniformGrid x:Name="DateDayGrid" Columns="7" />
+                        <Grid Margin="0,10,0,0">
+                            <Button x:Name="DateClearButton" Content="查看全部消息"
+                                    Height="28" Padding="12,0" HorizontalAlignment="Left"
+                                    Visibility="Collapsed"
+                                    Style="{DynamicResource Button.Accent}"
+                                    Click="OnClearDateFilter" />
+                            <Button x:Name="DateTodayButton" Content="今天"
+                                    Height="28" Padding="14,0" HorizontalAlignment="Right"
+                                    Style="{DynamicResource Button.Accent}"
+                                    Click="OnDateToday" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Grid>
     </DockPanel>

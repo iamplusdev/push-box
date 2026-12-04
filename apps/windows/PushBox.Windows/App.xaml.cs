@@ -279,7 +279,7 @@ public partial class App : Application
         engine.StateChanged += state => reporter.SetOnline(state is SyncState.Online);
 
         var window = new MainWindow(db, identities, reporter,
-            new SearchService(db, identities, _client), new DeleteReporter(db, identities, _client, media),
+            new DeleteReporter(db, identities, _client, media),
             media, engine, GeometryOf(_settings), _client);
         window.GeometryChanged += geometry => Update(_settings with
         {

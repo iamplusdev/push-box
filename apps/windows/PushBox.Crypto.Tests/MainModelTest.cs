@@ -402,107 +402,6 @@ public sealed class MainModelTest : IDisposable
         Assert.Equal(0, MainModel.BubbleMaxWidth(-1, false));
     }
 
-    // ---- 搜索 ---------------------------------------------------------------------------------------
-
-    [Fact]
-    public void TypingSearchesLocallyWithoutTouchingTheNetwork()
-    {
-        Seed(1, "m1", body: "磁盘阈值告警");
-        var handler = Server();
-        var model = Model(handler);
-
-        model.SearchLocal("阈值");
-
-        Assert.True(model.IsSearching);
-        Assert.Empty(handler.Requests);
-        Assert.Equal(new[] { "m1" }, model.Results.Select(r => r.Id));
-        // 本机那一段永远标"本机"，用户才知道点进去一定能定位
-        Assert.Equal("本机", Assert.Single(model.Results).SourceLabel);
-    }
-
-    [Fact]
-    public async Task SearchMergesBothHalvesAndNeverListsTheSameIdTwice()
-    {
-        Seed(1, "m1", body: "CPU 使用率高");
-        var handler = Server(Hit(50, "m1"), Hit(51, "01SERVER"));
-        var model = Model(handler);
-
-        await model.SearchAsync("CPU");
-
-        Assert.Equal(new[] { "m1", "01SERVER" }, model.Results.Select(r => r.Id));
-        Assert.Equal(new[] { "本机", "服务端" }, model.Results.Select(r => r.SourceLabel));
-        Assert.Null(model.SearchError);
-        Assert.Single(handler.Requests);
-    }
-
-    [Fact]
-    public async Task AFailedServerHalfStillKeepsTheLocalHalfAndSaysSo()
-    {
-        Seed(1, "m1", body: "CPU 使用率高");
-        var model = Model(new FakeHandler(_ => Support.Reply(HttpStatusCode.Forbidden,
-            Support.ErrorBody("rate_limited"))));
-
-        await model.SearchAsync("CPU");
-
-        Assert.Equal("m1", Assert.Single(model.Results).Id);
-        Assert.NotNull(model.SearchError);
-    }
-
-    [Fact]
-    public async Task OnlyThisConversationIsSearchedWhenTheScopeIsOn()
-    {
-        Seed(1, "m1", body: "阈值 在本会话");
-        Seed(2, "m2", sender: "jenkins", body: "阈值 在另一个发送者");
-        var handler = Server();
-        var model = Model(handler);
-        model.SearchInsideConversation = true;
-        // 作用域取的是"当前打开的那条会话线"，所以先要开一条
-        model.Open(Channel, Grafana);
-
-        await model.SearchAsync("阈值");
-
-        Assert.Equal("m1", Assert.Single(model.Results).Id);
-        Assert.Contains("channel_no=83271504", handler.Requests[0].Query);
-        Assert.Contains("sender_id=grafana", handler.Requests[0].Query);
-    }
-
-    [Fact]
-    public void ExitingSearchClearsTheTermAndTheResults()
-    {
-        Seed(1, "m1", body: "阈值");
-        var model = Model();
-        model.SearchLocal("阈值");
-
-        model.ExitSearch();
-
-        Assert.False(model.IsSearching);
-        Assert.Empty(model.Results);
-        Assert.Equal(string.Empty, model.SearchTerm);
-        Assert.Null(model.SearchError);
-    }
-
-    /// <summary>
-    /// 没搜过就没有东西可退：点通知进会话那条路每次都要先走这一句，白广播一次等于把上一屏白画一遍。
-    /// 判据只在"确实没什么可退"时闭嘴，真搜过的那一趟照旧重画。
-    /// </summary>
-    [Fact]
-    public void ExitingSearchThatNeverStartedDoesNotAskForAPaint()
-    {
-        Seed(1, "m1", body: "阈值");
-        var model = Model();
-        var raised = 0;
-        model.Changed += () => raised++;
-
-        model.ExitSearch();
-
-        Assert.Equal(0, raised);
-
-        model.SearchLocal("阈值");
-        model.ExitSearch();
-
-        Assert.Equal(2, raised);
-    }
-
     // ---- 顶栏与栏宽 ---------------------------------------------------------------------------------
 
     [Fact]
@@ -860,7 +759,7 @@ public sealed class MainModelTest : IDisposable
         Assert.Equal(string.Empty, Row(model, Grafana).FlagsText);
 
         model.ToggleMuted(Channel, Grafana);
-        Assert.Equal(" · 静音", Row(model, Grafana).FlagsText);
+        Assert.Equal(" · 免打扰", Row(model, Grafana).FlagsText);
     }
 
     [Fact]
@@ -1034,11 +933,10 @@ public sealed class MainModelTest : IDisposable
 
     private MainModel Model(HttpMessageHandler? handler = null, OlderHistoryFetcher? fetchOlder = null)
     {
-        // 一个 handler、一个 DeviceClient：搜索、删除、全文三条链路走的是同一台"服务端"，
+        // 一个 handler、一个 DeviceClient：删除、全文两条链路走的是同一台"服务端"，
         // 用例传进来的 responder 因此能同时接住几种请求，请求次序也在同一份记录里
         var client = new DeviceClient(new HttpClient(handler ?? Server()));
         return new MainModel(_db, _identities, _reporter,
-            new SearchService(_db, _identities, client),
             new DeleteReporter(_db, _identities, client, new MediaLoader()),
             new FulltextService(_db, _identities, client), fetchOlder);
     }
@@ -1085,11 +983,6 @@ public sealed class MainModelTest : IDisposable
     /// <summary>W14 里"服务端没答应"那一支：500 会走回滚，屏幕上那条得闪回来。</summary>
     private static FakeHandler Refused() => new(_ => Support.Reply((HttpStatusCode)500,
         Support.ErrorBody("server_error")));
-
-    private static string Hit(long seq, string id) =>
-        "{\"seq\":" + seq + ",\"id\":\"" + id + "\",\"channel_no\":\"" + Channel + "\","
-        + "\"sender_id\":\"" + Grafana + "\",\"sender_name\":\"Grafana\",\"type\":\"text\","
-        + "\"title\":\"\",\"snippet\":\"CPU 使用率\",\"level\":\"info\",\"created_at\":" + Day0 + "}";
 
     public void Dispose()
     {

@@ -32,7 +32,7 @@ public sealed record ConversationItem(string ChannelNo, string SenderId, string 
         {
             var flags = new List<string>();
             if (Pinned) flags.Add("置顶");
-            if (Muted) flags.Add("静音");
+            if (Muted) flags.Add("免打扰");
             return flags.Count == 0 ? string.Empty : " · " + string.Join(" · ", flags);
         }
     }
@@ -63,17 +63,6 @@ public sealed record MessageItem(string MsgId, long Seq, string ChannelNo, strin
     /// 取回成功后库里 <c>truncated</c> 被清掉，这一行跟着消失，所以它只在"还没展开"时出现。
     /// </summary>
     public string? ExpandLabel => Truncated ? Expanding ? "全文取回中…" : "展开全文" : null;
-}
-
-/// <summary>
-/// 一条搜索命中：本地与服务端统一成这个形状才能合并、去重、并排渲染（Android 的 SearchEntry 同理）。
-/// <see cref="FromServer"/> 不进文案，由 <see cref="SourceLabel"/> 落成行尾那句"本机/服务端"。
-/// </summary>
-public sealed record SearchItem(string Id, string ChannelNo, string SenderId, string SenderName,
-    string Text, long CreatedAt, bool FromServer)
-{
-    public string SourceLabel => FromServer ? "服务端" : "本机";
-    public string DateText => TimeFormat.DateLabel(CreatedAt);
 }
 
 /// <summary>服务端翻回来的一页旧历史：行与本地库同一形状，才拼得进同一棵时间线。</summary>
@@ -171,7 +160,7 @@ public static class TimeFormat
 
 /// <summary>
 /// 主窗口的全部判定都在这儿（W5 定下的口径：XAML 只放控件）。它不引用任何 WPF 类型，
-/// 所以会话排序、筛选、日期分节、两段搜索合并这些能被普通用例直接断言。
+/// 所以会话排序、筛选、日期分节这些能被普通用例直接断言。
 /// </summary>
 public sealed class MainModel
 {
@@ -211,7 +200,6 @@ public sealed class MainModel
     private readonly DeviceStore _db;
     private readonly IdentityStore _identities;
     private readonly ReadReporter _reporter;
-    private readonly SearchService _search;
     private readonly DeleteReporter _deletions;
     private readonly FulltextService? _fulltexts;
     private readonly OlderHistoryFetcher? _fetchOlder;
@@ -266,33 +254,21 @@ public sealed class MainModel
     /// <summary>换会话就加一：上一次请求晚回来时据此判断"这页已经不归这一屏了"。</summary>
     private int _historyGeneration;
 
-    private List<SearchItem> _results = new();
-
-    public MainModel(DeviceStore db, IdentityStore identities, ReadReporter reporter, SearchService search,
+    public MainModel(DeviceStore db, IdentityStore identities, ReadReporter reporter,
         DeleteReporter deletions, FulltextService? fulltexts = null, OlderHistoryFetcher? fetchOlder = null)
     {
         _db = db;
         _identities = identities;
         _reporter = reporter;
-        _search = search;
         _deletions = deletions;
         _fulltexts = fulltexts;
         _fetchOlder = fetchOlder;
     }
 
-    /// <summary>状态变了就该重画：列表、时间线、搜索结果都从这里现取，所以不需要自己维护集合。</summary>
+    /// <summary>状态变了就该重画：列表、时间线都从这里现取，所以不需要自己维护集合。</summary>
     public event Action? Changed;
 
     public ConversationItem? Selected => _selected;
-
-    /// <summary>搜索框里的词，只为回显高亮范围；真正的查询参数在 <see cref="SearchAsync"/> 那次调用里。</summary>
-    public string SearchTerm { get; private set; } = string.Empty;
-    public bool IsSearching { get; private set; }
-    public IReadOnlyList<SearchItem> Results => _results;
-    public string? SearchError { get; private set; }
-
-    /// <summary>§7.4 的"仅本会话"开关：给了作用域就只查当前这条会话线（对话页那个框）。</summary>
-    public bool SearchInsideConversation { get; set; }
 
     /// <summary>左栏那一整张会话表（带未读与 level 两个相关子查询）：一轮重画只问一趟，
     /// 托盘那个角标用的是同一份。只要某<b>一条</b>会话线——打开、置顶、改名——都走
@@ -844,49 +820,6 @@ public sealed class MainModel
         }
     }
 
-    /// <summary>输入即查：只碰本机库，一次网络都不发，所以离线也能查到自己缓存过的内容。</summary>
-    public void SearchLocal(string term)
-    {
-        SearchTerm = term?.Trim() ?? string.Empty;
-        if (SearchTerm.Length == 0)
-        {
-            IsSearching = false;
-            _results = new List<SearchItem>();
-            SearchError = null;
-            Raise();
-            return;
-        }
-        IsSearching = true;
-        _results = _search.LocalHits(SearchTerm, ScopeChannel(), ScopeSender()).Select(h => AsItem(h, false)).ToList();
-        Raise();
-    }
-
-    /// <summary>
-    /// 回车（Android 那边是 300ms 防抖后自动发）：本地那段立刻有，服务端那段等它回来。
-    /// </summary>
-    public async Task SearchAsync(string term, CancellationToken ct = default)
-    {
-        SearchLocal(term);
-        if (SearchTerm.Length == 0) return;
-        var set = await _search.SearchAsync(SearchTerm, ScopeChannel(), ScopeSender(), ct: ct)
-            .ConfigureAwait(false);
-        _results = set.Local.Select(h => AsItem(h, false)).Concat(set.Server.Select(h => AsItem(h, true))).ToList();
-        SearchError = set.Error;
-        Raise();
-    }
-
-    public void ExitSearch()
-    {
-        // 压根没查过就没什么可退的：点通知进会话那条路每次都要先走这一句，
-        // 白广播一次就等于把上一屏白画一遍
-        if (SearchTerm.Length == 0 && !IsSearching && SearchError is null && _results.Count == 0) return;
-        SearchTerm = string.Empty;
-        IsSearching = false;
-        SearchError = null;
-        _results = new List<SearchItem>();
-        Raise();
-    }
-
     /// <summary>同步引擎的状态翻译成顶栏那一行话。菜单只有 60px 宽，一行字就够——
     /// 原来那句"离线，正在重连（socket 断了）"会把这一栏撑成一堵字墙，
     /// 所以正文只留两字的判断，原因挪到 <see cref="StateDetail"/> 的悬停提示里。</summary>
@@ -928,17 +861,9 @@ public sealed class MainModel
         _ => "Fg.Secondary"
     };
 
-    private string? ScopeChannel() => SearchInsideConversation ? _selected?.ChannelNo : null;
-    private string? ScopeSender() => SearchInsideConversation ? _selected?.SenderId : null;
-
     private static ConversationItem AsItem(ConversationRow row) =>
         new(row.ChannelNo, row.SenderId, row.DisplayName, row.LastSummary, row.LastMsgAt,
             row.UnreadCount, row.Pinned, row.Muted, row.LastLevel, row.LastReadSeq, row.AvatarPath);
-
-    private static SearchItem AsItem(SearchHit hit, bool fromServer) =>
-        new(hit.Id, hit.ChannelNo, hit.SenderId, hit.SenderName ?? hit.SenderId,
-            string.IsNullOrWhiteSpace(hit.Title) ? hit.Snippet : hit.Title + " " + hit.Snippet,
-            hit.CreatedAt, fromServer);
 
     /// <summary>
     /// 时间线 = 消息 + 日期分节头。分节触发只看"与上一条是否同一天"，与 Android 一致。

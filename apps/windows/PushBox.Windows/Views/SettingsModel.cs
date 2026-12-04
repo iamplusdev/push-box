@@ -74,7 +74,7 @@ public sealed record ChannelRow(string ChannelNo, string Name, string MaxLevel, 
             var flags = new List<string> { $"上限 {LevelText}", $"{RateLimit} 条/分", $"单次 {MaxImages} 图" };
             if (StrictAuth) flags.Add("强制校验 sender");
             if (SenderWhitelistMode) flags.Add("只允许白名单");
-            if (Muted) flags.Add("频道静默");
+            if (Muted) flags.Add("频道免打扰");
             return string.Join(" · ", flags);
         }
     }

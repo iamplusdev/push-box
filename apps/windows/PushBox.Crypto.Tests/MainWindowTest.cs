@@ -72,7 +72,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var reporter = new ReadReporter(_db, _identities, Offline());
                 var window = new MainWindow(_db, _identities, reporter,
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader());
+                    Deletions(), new MediaLoader());
 
                 // 一条会话都没打开：右栏是那句"从左侧选一条会话线"，胶囊也还没话可说
                 Assert.Equal(Visibility.Visible, window.NoConversationProbe);
@@ -120,7 +120,7 @@ public sealed class MainWindowTest : IDisposable
                 var saved = new WindowGeometry(120, 80, 700, 500, 320, false);
                 var reporter = new ReadReporter(_db, _identities, Offline());
                 var window = new MainWindow(_db, _identities, reporter,
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader(),
+                    Deletions(), new MediaLoader(),
                     engine: null, restore: saved);
 
                 // 这一台的工作区装得下 700×500，所以恢复值应当原样落上去；被夹掉了说明抄错了地方
@@ -231,7 +231,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     // 摆到屏幕外、不抢焦点：这条用例要的是真的加载过一屏，不是给人看
                     WindowStartupLocation = WindowStartupLocation.Manual,
@@ -295,7 +295,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -358,7 +358,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -425,7 +425,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -490,7 +490,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -572,7 +572,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -669,7 +669,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -750,7 +750,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -811,7 +811,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -878,7 +878,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -966,7 +966,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -986,37 +986,40 @@ public sealed class MainWindowTest : IDisposable
                 // 3 条消息 + 2 个日期头
                 Assert.Equal(5, window.TimelineItemCountProbe);
 
-                var menu = window.OpenDateMenu();
-                Assert.NotNull(menu);
-                Sta.PumpUntil(() => menu!.IsOpen);
-                Assert.Same(window.DateMenuProbe, menu);
-                var days = menu!.Items.OfType<MenuItem>().ToList();
-                Assert.Equal(2, days.Count);
-                // 倒序：最近的一天在最上面
-                Assert.EndsWith("· 1 条", (string)days[0].Header!);
-                Assert.EndsWith("· 2 条", (string)days[1].Header!);
-                Assert.All(days, d => Assert.False(d.IsChecked));
+                var popupOpened = window.ToggleDatePicker();
+                Assert.True(popupOpened);
+                Sta.PumpUntil(() => window.DatePopupProbe);
+                Assert.True(window.DatePopupProbe);
+                // 浮层按今天落位；用例里的消息在 2025-12-10，先往回翻到那个月。
+                // 不写死"翻 12 次"：跑用例的那天是哪个月都不该影响这条
+                var prevMonth = (Button)window.FindName("DatePrevMonth")!;
+                for (var i = 0; i < 240 && window.DatePickerDayProbe("2025-12-10") is null; i++)
+                {
+                    prevMonth.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
 
-                // 点更早那一天的条目：时间线只剩那天的两条 + 一个日期头。
-                // 合成事件不会走 MenuItem 自己的"点了就收起"，手动收掉再往下走
-                days[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                menu.IsOpen = false;
-                Sta.PumpUntil(() => !menu.IsOpen);
+                // 2025 年 12 月：31 天都摆成可点的一格，有消息的那两天带条数
+                Assert.Equal(31, window.DatePickerDayCountProbe);
+                var dayButton = window.DatePickerDayProbe("2025-12-10");
+                Assert.NotNull(dayButton);
+                Assert.False(dayButton!.IsChecked);
+                Assert.Contains("2 条", (string)dayButton.ToolTip!);
+
+                // 点更早那一天：浮层收起，时间线只剩那天的两条 + 一个日期头。
+                dayButton.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Sta.PumpUntil(() => !window.DatePopupProbe);
                 Sta.PumpUntil(() => window.TimelineItemCountProbe == 3);
                 Assert.Equal(Visibility.Visible, window.DateFilterChipProbe);
-                Assert.StartsWith("只看 ", window.DateFilterChipTextProbe);
-                Assert.EndsWith("✕", window.DateFilterChipTextProbe);
+                Assert.Equal("只看 " + TimeFormat.DayLabel("2025-12-10"),
+                    window.DateFilterChipTextProbe);
 
-                // 筛着的时候菜单顶上先给一条"查看全部消息"，选中的那天打着勾
-                // （天还是倒序，勾在最后一个条目上）
-                menu = window.OpenDateMenu();
-                Assert.NotNull(menu);
-                Sta.PumpUntil(() => menu!.IsOpen);
-                var entries = menu!.Items.OfType<MenuItem>().ToList();
-                menu.IsOpen = false;
-                Sta.PumpUntil(() => !menu.IsOpen);
-                Assert.Equal("查看全部消息", entries[0].Header);
-                Assert.True(entries[2].IsChecked);
+                // 再开浮层：已筛的那天打着勾，底部给出"查看全部消息"的出口
+                window.OpenDatePicker();
+                Sta.PumpUntil(() => window.DatePopupProbe);
+                Assert.True(window.DatePickerDayProbe("2025-12-10")!.IsChecked);
+                Assert.Equal(Visibility.Visible, window.DateClearButtonProbe);
+                Assert.True(window.ToggleDatePicker());
+                Sta.PumpUntil(() => !window.DatePopupProbe);
 
                 // 胶囊是一键回到全部消息
                 var chip = (Button)window.FindName("DateFilterChip")!;
@@ -1065,7 +1068,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader());
+                    Deletions(), new MediaLoader());
                 var refreshes = 0;
                 window.TrayRefresh += () => refreshes++;
 
@@ -1121,7 +1124,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader());
+                    Deletions(), new MediaLoader());
                 var paints = 0;
                 window.TrayRefresh += () => paints++;
 
@@ -1340,7 +1343,7 @@ public sealed class MainWindowTest : IDisposable
     {
         var window = new MainWindow(_db, _identities,
             new ReadReporter(_db, _identities, Offline()),
-            new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+            Deletions(), new MediaLoader())
         {
             WindowStartupLocation = WindowStartupLocation.Manual,
             Left = -10000,
@@ -1367,7 +1370,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -1438,7 +1441,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader())
+                    Deletions(), new MediaLoader())
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -1518,7 +1521,7 @@ public sealed class MainWindowTest : IDisposable
                 var engine = new SyncEngine(_identities, _db, Offline(), new Silent());
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader(), engine);
+                    Deletions(), new MediaLoader(), engine);
 
                 // 自启的形态：对象在、一次都没 Show
                 Assert.False(window.IsVisible);
@@ -1566,7 +1569,7 @@ public sealed class MainWindowTest : IDisposable
                 var engine = new SyncEngine(_identities, _db, Offline(), new Silent());
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader(), engine)
+                    Deletions(), new MediaLoader(), engine)
                 {
                     WindowStartupLocation = WindowStartupLocation.Manual,
                     Left = -10000,
@@ -1693,6 +1696,8 @@ public sealed class MainWindowTest : IDisposable
                 Assert.Equal(Visibility.Visible, window.NoticeProbe);
                 Assert.Contains("放回", window.NoticeTextProbe);
                 Assert.Contains("500", window.NoticeTextProbe);
+                // "你那一下没成"才是红；取图失败之类的"这次没取到"走警示橙，两种含义不穿同一件衣服
+                Assert.Equal("error", window.NoticeToneProbe);
                 Assert.Equal(2, _db.MessagesPage(Channel, Grafana, long.MaxValue, 10).Count);
 
                 // 第二次成了：提示条不能留着那句已经过时的话
@@ -1732,7 +1737,7 @@ public sealed class MainWindowTest : IDisposable
             {
                 var window = new MainWindow(_db, _identities,
                     new ReadReporter(_db, _identities, Offline()),
-                    new SearchService(_db, _identities, Offline()), Deletions(), new MediaLoader());
+                    Deletions(), new MediaLoader());
                 // 清空与 §7.3 那几项都挂在会话行模板上（不是右上角那个 ⋮），所以它们得真的被建出来
                 Assert.Equal(["pin", "mute", "rename", "avatar", "clear"], window.RowMenuTags.ToArray());
                 window.Close();
@@ -1888,7 +1893,6 @@ public sealed class MainWindowTest : IDisposable
         var client = new DeviceClient(new HttpClient(handler));
         var media = new MediaLoader();
         return new MainWindow(_db, _identities, new ReadReporter(_db, _identities, client),
-            new SearchService(_db, _identities, client),
             new DeleteReporter(_db, _identities, client, media), media);
     }
 
@@ -1902,6 +1906,62 @@ public sealed class MainWindowTest : IDisposable
         work.ContinueWith(_ => dispatcher.BeginInvoke(new Action(() => frame.Continue = false)));
         Dispatcher.PushFrame(frame);
         work.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// 行尾「更多」是右键菜单的可见入口：平时 Hidden 占位（hover 时时间让位也不跳），
+    /// 选中这行后按钮出现；动作本身仍走右键那套回调，这里只钉"入口看得见"。
+    /// </summary>
+    [Fact]
+    public void TheRowMoreEntryAppearsForTheSelectedRow()
+    {
+        _db.ApplyMessage(Msg(1, "m1", Grafana));
+        _db.ApplyMessage(Msg(2, "m2", "ops"));
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var window = new MainWindow(_db, _identities,
+                    new ReadReporter(_db, _identities, Offline()),
+                    Deletions(), new MediaLoader())
+                {
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -10000,
+                    Top = -10000,
+                    ShowActivated = false
+                };
+                window.Show();
+                Sta.PumpUntil(() => window.IsLoaded);
+                window.EndRestore(ReplayOutcome.Completed);
+                Sta.PumpUntil(() => window.RowRealizedProbe >= 2);
+
+                Assert.Equal(Visibility.Hidden, window.RowMoreProbe(0));
+
+                var list = (ListBox)window.FindName("ConversationList")!;
+                list.SelectedIndex = 0;
+                Sta.PumpUntil(() => window.RowMoreProbe(0) == Visibility.Visible);
+                // 没被选中的那一行不该跟着亮起来
+                Assert.NotEqual(Visibility.Visible, window.RowMoreProbe(1));
+
+                window.Close();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "会话行的「更多」入口没按时露出");
+        Assert.True(failure is null, failure?.ToString());
     }
 
     private static MessageFrame Msg(long seq, string id, string sender) => new(

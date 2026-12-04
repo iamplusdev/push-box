@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -120,7 +122,7 @@ public partial class MainWindow : Window
     private long _switchMeasureMs;
 
     public MainWindow(DeviceStore db, IdentityStore identities, ReadReporter reporter,
-        SearchService search, DeleteReporter deletions, MediaLoader media, SyncEngine? engine = null,
+        DeleteReporter deletions, MediaLoader media, SyncEngine? engine = null,
         WindowGeometry? restore = null, DeviceClient? client = null)
     {
         InitializeComponent();
@@ -128,11 +130,12 @@ public partial class MainWindow : Window
         RailVersion.Text = "v" + UpdateClient.CurrentVersion();
         ApplyGeometry(restore);
         _client = client;
-        _model = new MainModel(db, identities, reporter, search, deletions,
+        _model = new MainModel(db, identities, reporter, deletions,
             new FulltextService(db, identities),
             client is null ? null : FetchOlderFromServer);
         Prompt = AskForText;
         PickImageFile = PickImageFromDisk;
+        Confirm = (question, detail) => ConfirmWindow.Ask(this, question, detail);
         _media = media;
         _engine = engine;
         // 头像这一格自己取字节，所以取字节的这条路要在窗口装配时接上（只有窗口有 MediaLoader 和身份）
@@ -202,12 +205,11 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 二次确认的落点（§9.3）。做成可替换的委托而不是直接调 <see cref="MessageBox"/>：用例要能钉住
-    /// "问的是哪两行话、取消的时候一条都不许动"，而 MessageBox 会把测试线程挂在等人点上。
+    /// 二次确认的落点（§9.3）。做成可替换的委托而不是直接开窗：用例要能钉住
+    /// "问的是哪两行话、取消的时候一条都不许动"，而模态框会把测试线程挂在等人点上。
+    /// 默认实现是跟主题的 <see cref="ConfirmWindow"/>（系统 MessageBox 在深色档下是一块白弹层）。
     /// </summary>
-    public Func<string, string, bool> Confirm { get; set; } = (question, detail) =>
-        MessageBox.Show(question + "\n\n" + detail, "PushBox", MessageBoxButton.YesNo, MessageBoxImage.Warning)
-        == MessageBoxResult.Yes;
+    public Func<string, string, bool> Confirm { get; set; }
 
     /// <summary>
     /// 要一个字进来的那类动作（§7.3 的重命名）问的那一句。返回 null 就是"取消"，空串是有意义的答复
@@ -342,6 +344,11 @@ public partial class MainWindow : Window
 
     public string NoticeTextProbe => NoticeText.Text;
 
+    /// <summary>提示条这一句是"操作没成"还是"这次没取到"：两种含义不该都穿红色。</summary>
+    public string NoticeToneProbe => _noticeTone;
+
+    private string _noticeTone = "none";
+
     /// <summary>会话行那套右键菜单（§7.3 四项 + W14 的清空）是模板里的东西，只有把 DataTemplate 真加载一次才看得见。
     /// 认的是 <c>Tag</c> 而不是 Header：置顶/免打扰那两行的字会随这一行的现状态改写，Tag 才是稳定的。</summary>
     public IReadOnlyList<string> RowMenuTags => (ConversationList.ItemTemplate?.LoadContent() as FrameworkElement)?
@@ -373,14 +380,54 @@ public partial class MainWindow : Window
         ShowNotice(result.Notice);
     }
 
-    /// <summary>成功的两种结局都不说话：屏幕上那条没了就是交代。空串就是"把这行收起来"。</summary>
-    private void ShowNotice(string? message)
+    private enum NoticeTone
+    {
+        Error,
+        Warning
+    }
+
+    /// <summary>
+    /// 成功的两种结局都不说话：屏幕上那条没了就是交代。空串就是"把这行收起来"。
+    /// 红色只留给"你那一下没成"（删除回滚）；取图失败这类"这次没取到"用警示橙，
+    /// 免得一句可以重试的话看起来像把东西弄坏了。
+    /// </summary>
+    private void ShowNotice(string? message, NoticeTone tone = NoticeTone.Error)
     {
         NoticeBar.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         NoticeText.Text = message ?? string.Empty;
+        _noticeTone = string.IsNullOrEmpty(message) ? "none" : tone == NoticeTone.Warning ? "warning" : "error";
+        // 资源引用而不是 FindResource：用例里没有 App 资源字典（与 XAML 的 DynamicResource 同一条路）
+        NoticeText.SetResourceReference(TextBlock.ForegroundProperty,
+            tone == NoticeTone.Warning ? "Level.Warning" : "Level.Error");
     }
 
     private void OnNoticeDismissed(object sender, MouseButtonEventArgs e) => ShowNotice(null);
+
+    /// <summary>
+    /// 会话行 hover 露出的「更多」：把整行那份右键菜单在按钮下方摊开。
+    /// 菜单挂在模板根节点上，所以先沿可视树找回持有 <see cref="ContextMenu"/> 的那一层；
+    /// 菜单项的动作不在这里做，右键与这个入口共用同一套回调。
+    /// </summary>
+    private void OnConversationMoreClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not FrameworkElement origin) return;
+        ContextMenu? menu = null;
+        DependencyObject? node = origin;
+        while (node is not null)
+        {
+            if (node is FrameworkElement holder && holder.ContextMenu is { } candidate)
+            {
+                menu = candidate;
+                break;
+            }
+            node = VisualTreeHelper.GetParent(node);
+        }
+        if (menu is null || node is not UIElement target) return;
+        menu.PlacementTarget = target;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
 
     /// <summary>提示条右边那颗 ×：整条也能点，但键盘用户只有这一颗按得到。</summary>
     private void OnNoticeClosed(object sender, RoutedEventArgs e) => ShowNotice(null);
@@ -485,10 +532,18 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        // 日期按钮是字形，同样给它一个窗口级组合键：Ctrl+G 开"按日期查看"的菜单
+        // 日期浮层开着时 Esc 先收浮层，而不是退到别的地方
+        if (e.Key == Key.Escape && DatePickerOpen)
+        {
+            SetDatePickerOpen(false);
+            e.Handled = true;
+            return;
+        }
+
+        // 日期按钮是字形+文字，键盘入口仍挂在窗口级：Ctrl+G 开/收日期浮层
         if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            if (OpenDateMenu() is not null) e.Handled = true;
+            if (ToggleDatePicker()) e.Handled = true;
             return;
         }
 
@@ -543,52 +598,150 @@ public partial class MainWindow : Window
         if (sender is ContextMenu menu) menu.Placement = PlacementMode.MousePoint;
     };
 
-    private ContextMenu? _dateMenu;
+    /// <summary>日期浮层当前翻到哪个月（每月 1 号）。打开时按"已筛的那天"或今天落位。</summary>
+    private DateTime _pickerMonth = new(DateTime.Today.Year, DateTime.Today.Month, 1);
 
-    /// <summary>刚开出来的日期菜单（关掉就没有了）。测试从窗口问，拿不到别的实例。</summary>
-    public ContextMenu? DateMenuProbe => _dateMenu is { IsOpen: true } ? _dateMenu : null;
+    /// <summary>日期浮层开着没有。测试从窗口问——浮层内容是按月现搭的，拿不到别的实例。</summary>
+    public bool DatePopupProbe => DatePickerOpen;
 
-    private void OnDateFilterClicked(object sender, RoutedEventArgs e) => OpenDateMenu();
+    private bool DatePickerOpen => DateOverlay.Visibility == Visibility.Visible;
+
+    private void SetDatePickerOpen(bool open) =>
+        DateOverlay.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>点遮罩上卡片以外的任何地方收起。卡片自己的按钮会在冒泡前把点击吃掉，
+    /// 这里再按"鼠标在不在卡片上"兜一层：标题区这类没有按钮的空白也不该关窗。</summary>
+    private void OnDateOverlayBackdrop(object sender, MouseButtonEventArgs e)
+    {
+        if (!DatePickerCard.IsMouseOver) SetDatePickerOpen(false);
+    }
+
+    /// <summary>浮层里某一天那颗按钮（测试点它）；不在本月或没搭出来时返回 null。</summary>
+    public RadioButton? DatePickerDayProbe(string day) => DateDayGrid.Children.OfType<RadioButton>()
+        .FirstOrDefault(r => (string?)r.Tag == day);
+
+    /// <summary>浮层底部"查看全部消息"露没露（只有筛着的时候才给这个出口）。</summary>
+    public Visibility DateClearButtonProbe => DateClearButton.Visibility;
+
+    /// <summary>日期浮层里现在摆着几颗可点的日子（调试与用例用）。</summary>
+    public int DatePickerDayCountProbe => DateDayGrid.Children.OfType<RadioButton>().Count();
+
+    private void OnDateFilterClicked(object sender, RoutedEventArgs e) => ToggleDatePicker();
 
     private void OnClearDateFilter(object sender, RoutedEventArgs e) => _model.ClearDateFilter();
 
-    /// <summary>
-    /// "按日期查看"：条目是这条会话在本地库里占着的每一天（倒序）+ 每条的条数，点一条只筛那一天。
-    /// 筛着的时候顶上先给一条"查看全部消息"。菜单本身用 App.xaml 那套隐式样式，跟深浅色走。
-    /// </summary>
-    public ContextMenu? OpenDateMenu()
+    private void OnDatePrevMonth(object sender, RoutedEventArgs e)
     {
-        if (_model.Selected is null) return null;
-        if (_dateMenu is { IsOpen: true } previous) previous.IsOpen = false;
-        var menu = new ContextMenu { PlacementTarget = DateFilterButton, Placement = PlacementMode.Bottom };
+        _pickerMonth = _pickerMonth.AddMonths(-1);
+        BuildDatePicker();
+    }
 
-        if (_model.IsDateFiltered)
+    private void OnDateNextMonth(object sender, RoutedEventArgs e)
+    {
+        _pickerMonth = _pickerMonth.AddMonths(1);
+        BuildDatePicker();
+    }
+
+    private void OnDateToday(object sender, RoutedEventArgs e) => PickDay(DateTime.Today);
+
+    /// <summary>开/收日期浮层。没开会话时没有可筛的对象，Ctrl+G 与按钮都当没按。</summary>
+    public bool ToggleDatePicker()
+    {
+        if (_model.Selected is null) return false;
+        if (DatePickerOpen)
         {
-            var all = new MenuItem { Header = "查看全部消息" };
-            all.Click += (_, _) => _model.ClearDateFilter();
-            menu.Items.Add(all);
-            menu.Items.Add(new Separator());
+            SetDatePickerOpen(false);
+            return true;
         }
 
-        var days = _model.MessageDays();
-        if (days.Count == 0)
-        {
-            menu.Items.Add(new MenuItem { Header = "这条会话还没有可查的历史", IsEnabled = false });
-        }
+        OpenDatePicker();
+        return true;
+    }
 
-        foreach (var day in days)
+    /// <summary>
+    /// 打开"按日期查看"的月历。落位顺序：已筛的那一天 → 今天。
+    /// 每天只按本地时区的自然日筛，不搜正文；有消息的日子加粗并在悬停时给出条数。
+    /// </summary>
+    public void OpenDatePicker()
+    {
+        if (_model.Selected is null) return;
+        var basis = _model.DateFilterDay;
+        _pickerMonth = DateTime.TryParseExact(basis, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var selected)
+            ? new DateTime(selected.Year, selected.Month, 1)
+            : new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
+        BuildDatePicker();
+        SetDatePickerOpen(true);
+        // 键盘开出来时焦点要落进浮层，否则 Tab/方向键还留在后面的窗口上
+        var focus = DatePickerDayProbe(_model.DateFilterDay ?? string.Empty)
+                    ?? DateDayGrid.Children.OfType<RadioButton>().FirstOrDefault();
+        focus?.Dispatcher.BeginInvoke(new Action(() => focus.Focus()));
+    }
+
+    /// <summary>按 <see cref="_pickerMonth"/> 重搭这一页：周一为第一列，共 6 行；邻月的格子留空。</summary>
+    private void BuildDatePicker()
+    {
+        DateMonthTitle.Text = _pickerMonth.ToString("yyyy年M月", CultureInfo.InvariantCulture);
+        DateClearButton.Visibility = _model.IsDateFiltered ? Visibility.Visible : Visibility.Collapsed;
+
+        var counts = _model.MessageDays().ToDictionary(d => d.Day, d => d.Count);
+        DateDayGrid.Children.Clear();
+
+        // 周一当第一列：DayOfWeek 的周日是 0，先挪到"周一=0"再取模
+        var offset = ((int)_pickerMonth.DayOfWeek + 6) % 7;
+        var start = _pickerMonth.AddDays(-offset);
+        for (var i = 0; i < 42; i++)
         {
-            var item = new MenuItem
+            var date = start.AddDays(i);
+            if (date.Month != _pickerMonth.Month)
             {
-                Header = TimeFormat.DayLabel(day.Day) + " · " + day.Count + " 条",
-                IsChecked = day.Day == _model.DateFilterDay
+                DateDayGrid.Children.Add(new Border());
+                continue;
+            }
+
+            var key = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            counts.TryGetValue(key, out var count);
+            var cell = new RadioButton
+            {
+                Style = (Style)FindResource("Calendar.Day"),
+                Content = date.Day.ToString(CultureInfo.InvariantCulture),
+                Tag = key,
+                IsChecked = key == _model.DateFilterDay,
+                ToolTip = count > 0
+                    ? $"{date.Month}月{date.Day}日 · {count} 条"
+                    : $"{date.Month}月{date.Day}日",
             };
-            item.Click += (_, _) => _model.SetDateFilter(day.Day);
-            menu.Items.Add(item);
+            AutomationProperties.SetName(cell, count > 0
+                ? $"{date.Month}月{date.Day}日，{count} 条"
+                : $"{date.Month}月{date.Day}日");
+            if (count > 0) cell.FontWeight = FontWeights.SemiBold;
+            cell.Click += (_, _) => PickDay(date);
+            DateDayGrid.Children.Add(cell);
+        }
+    }
+
+    private void PickDay(DateTime day)
+    {
+        _model.SetDateFilter(day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        SetDatePickerOpen(false);
+    }
+
+    /// <summary>行尾「更多」的可见性：选中、hover 或键盘焦点落在这行时才露出来。</summary>
+    public Visibility RowMoreProbe(int index) =>
+        ConversationList.ItemContainerGenerator.ContainerFromIndex(index) is ListBoxItem item
+        && NameIn(item, "RowMore") is Button more
+            ? more.Visibility
+            : Visibility.Collapsed;
+
+    private static FrameworkElement? NameIn(DependencyObject root, string name)
+    {
+        if (root is FrameworkElement named && named.Name == name) return named;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            if (NameIn(VisualTreeHelper.GetChild(root, i), name) is { } found) return found;
         }
 
-        menu.IsOpen = true;
-        return _dateMenu = menu;
+        return null;
     }
 
     /// <summary>行模板的根节点上挂的就是那颗菜单：容器 → 内容宿主 → 模板根，逐层往下找。</summary>
@@ -645,11 +798,12 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowNotice(asset.Placeholder is { Length: > 0 } text ? text : "这张图片暂时取不到");
+            ShowNotice(asset.Placeholder is { Length: > 0 } text ? text : "这张图片暂时取不到",
+                NoticeTone.Warning);
         }
         catch (Exception)
         {
-            ShowNotice("这张图片暂时取不到");
+            ShowNotice("这张图片暂时取不到", NoticeTone.Warning);
         }
     }
 
@@ -703,14 +857,12 @@ public partial class MainWindow : Window
     public void ApplyStateForTest(SyncState state) => ApplyEngineState(state);
 
     /// <summary>
-    /// §8.4 W13 的验收点：通知点进来要落在<b>那一条</b>会话上。和从搜索结果点进去同一条路
-    /// （先退出搜索态，否则会话列表被结果盖住），差别只在搜索那条是"清掉框"、这一条是"根本没用过框"。
+    /// §8.4 W13 的验收点：通知点进来要落在<b>那一条</b>会话上。
     /// </summary>
     public void OpenConversation(string channelNo, string senderId)
     {
         // 这里不再自己 Refresh 一次：Open 结尾的 Raise 在同一次派发周期里就把整屏画过了
         // （HandleTarget 一定在 dispatcher 上，见 App.xaml.cs:99），再画一遍等于把这一拍的时间翻倍
-        _model.ExitSearch();
         OpenAndSnap(channelNo, senderId);
     }
 
@@ -900,7 +1052,9 @@ public partial class MainWindow : Window
         DateFilterButton.Visibility = opened ? Visibility.Visible : Visibility.Collapsed;
         var filtered = opened && _model.IsDateFiltered;
         DateFilterChip.Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
-        DateFilterChipText.Text = filtered ? "只看 " + _model.DateFilterLabel + "  ✕" : string.Empty;
+        DateFilterChipText.Text = filtered ? "只看 " + _model.DateFilterLabel : string.Empty;
+        // 会话都关掉了，浮层不该继续挂在一个已经没有筛选对象的顶栏下面
+        if (!opened) SetDatePickerOpen(false);
     }
 
     /// <summary>
