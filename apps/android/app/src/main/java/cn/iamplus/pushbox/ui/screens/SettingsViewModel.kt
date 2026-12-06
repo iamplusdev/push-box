@@ -4,9 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import cn.iamplus.pushbox.App
+import cn.iamplus.pushbox.R
 import cn.iamplus.pushbox.data.Identity
 import cn.iamplus.pushbox.net.PushBoxApi
+import cn.iamplus.pushbox.net.SourceProbe
 import cn.iamplus.pushbox.net.UpdateApi
+import cn.iamplus.pushbox.net.UpdateNetwork
 import cn.iamplus.pushbox.notify.Notifier
 import cn.iamplus.pushbox.ui.ImageCache
 import java.io.File
@@ -71,6 +74,53 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
     val downloadError = _downloadError.asStateFlow()
     private val _downloadedApk = MutableStateFlow<File?>(null)
     val downloadedApk = _downloadedApk.asStateFlow()
+
+    private val _probes = MutableStateFlow<Map<String, SourceProbe>>(emptyMap())
+    val probes = _probes.asStateFlow()
+    private val _probing = MutableStateFlow(false)
+    val probing = _probing.asStateFlow()
+    private val _probeNote = MutableStateFlow<String?>(null)
+    val probeNote = _probeNote.asStateFlow()
+
+    // 配置一改，上一次的结果就作废。用代号而不是直接清空结果去"拦住"完成回调：
+    // 探测本身不能撤销（请求已经发出），只能保证它回来时不再写进界面
+    private var probeGeneration = 0
+
+    /** 直连开关、增删改镜像、恢复默认都调这一下：旧结果留着只会让行上的数字对不上新的配置。 */
+    fun invalidateProbes() {
+        probeGeneration++
+        _probes.value = emptyMap()
+        _probeNote.value = app.getString(R.string.update_probe_stale)
+    }
+
+    fun probeSources(network: UpdateNetwork) {
+        if (_probing.value) return
+        if (!network.direct && network.mirrors.none { it.enabled }) {
+            _probeNote.value = app.getString(R.string.update_mirror_probe_none)
+            return
+        }
+        val generation = probeGeneration
+        viewModelScope.launch {
+            _probing.value = true
+            _probes.value = emptyMap()
+            _probeNote.value = app.getString(R.string.update_probing)
+            try {
+                val results = UpdateApi.probe(app.http, network)
+                if (generation == probeGeneration) {
+                    _probes.value = results.associateBy { it.id }
+                    val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date())
+                    _probeNote.value = app.getString(R.string.update_probed, time)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (generation == probeGeneration) _probeNote.value = messageOf(e)
+            } finally {
+                _probing.value = false
+            }
+        }
+    }
 
     fun loadRecoveryCode() {
         viewModelScope.launch { _recoveryCode.value = app.identity.load()?.recoveryCode }

@@ -7,12 +7,8 @@ import java.net.URI
 /** 更新包走哪条网络。只影响更新流量，业务连接（PushBoxApi）仍走系统默认。 */
 enum class UpdateProxyMode { System, Direct, Custom }
 
-/** 旧"关于"页的三档源写法：存储已经换成直连 + 镜像表，这里只是 Step 4 换 UI 前的临时映射。 */
-enum class UpdateSourceMode { Auto, Direct, Custom }
-
 /**
  * 更新网络的一份设置：代理三档 + 源口径（直连开关 + 镜像表）。与 PC 端同一口径。
- * 代理拼法是"前缀 + 原始 URL"的那套旧行为由 [UpdateMirror.custom] 承接。
  */
 data class UpdateNetwork(
     val proxy: UpdateProxyMode = UpdateProxyMode.System,
@@ -41,26 +37,4 @@ data class UpdateNetwork(
         }
         return Proxy(type, InetSocketAddress(host, uri.port))
     }
-
-    // ---- 旧三档 UI 的临时映射（Step 4 换成镜像表编辑后整段删掉） ----
-
-    val source: UpdateSourceMode
-        get() = when {
-            mirrors.size == 1 && mirrors[0].id == "custom" -> UpdateSourceMode.Custom
-            direct && mirrors.none { it.enabled } -> UpdateSourceMode.Direct
-            else -> UpdateSourceMode.Auto
-        }
-
-    val sourcePrefix: String
-        get() = mirrors.firstOrNull { it.id == "custom" }
-            ?.template?.removeSuffix(UpdateMirror.URL_TOKEN).orEmpty()
-
-    fun withSource(mode: UpdateSourceMode): UpdateNetwork = when (mode) {
-        UpdateSourceMode.Auto -> copy(direct = true, mirrors = UpdateMirrors.DEFAULTS)
-        UpdateSourceMode.Direct -> copy(direct = true, mirrors = UpdateMirrors.DIRECT_ONLY_DEFAULTS)
-        UpdateSourceMode.Custom -> copy(direct = false, mirrors = listOf(UpdateMirror.custom(sourcePrefix)))
-    }
-
-    fun withSourcePrefix(prefix: String): UpdateNetwork =
-        copy(direct = false, mirrors = listOf(UpdateMirror.custom(prefix)))
 }

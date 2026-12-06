@@ -120,6 +120,53 @@ object UpdateApi {
         val error: IOException?,
     )
 
+    /**
+     * 设置页"测速"按钮：同一条源并行测两件事——能不能返回 releases JSON，以及下载前 64KB 要多久。
+     * 两组探测一起发，总耗时取较慢的那一组；单条源失败只记在它自己那一行，不影响别的行。
+     * 结果按"检查候选在前、只下载的候选在后"排，与 PC 端测速行同一口径。
+     */
+    suspend fun probe(baseClient: OkHttpClient, network: UpdateNetwork,
+        assetUrl: String? = null): List<SourceProbe> = withContext(Dispatchers.IO) {
+        val apiCandidates = network.sources.candidates(RELEASES_URL, forApi = true)
+        val assetCandidates = network.sources.candidates(assetUrl ?: SAMPLE_ASSET_URL, forApi = false)
+        val client = clientFor(baseClient, network)
+
+        coroutineScope {
+            // 两组同时发：先启任务再 await，别让检查跑完才去摸下载
+            val apiTask = async { apiCandidates.map { c -> async { probeApi(client, c) } }.awaitAll() }
+            val assetTask = async {
+                assetCandidates.map { c -> async { probeAsset(baseClient, c, network) } }.awaitAll()
+            }
+            val api = apiTask.await()
+            val asset = assetTask.await()
+
+            val order = mutableListOf<String>()
+            val map = linkedMapOf<String, SourceProbe>()
+            for (p in api) {
+                order += p.candidate.id
+                map[p.candidate.id] = SourceProbe(p.candidate.id, p.candidate.name, p.candidate.isDirect,
+                    true, p.latest != null, p.millis, probeMessage(p.error), false, 0, "")
+            }
+            for (p in asset) {
+                val existing = map[p.candidate.id]
+                map[p.candidate.id] = if (existing != null) {
+                    existing.copy(assetOk = p.ok, assetMillis = p.millis, assetError = probeMessage(p.error))
+                } else {
+                    order += p.candidate.id
+                    SourceProbe(p.candidate.id, p.candidate.name, p.candidate.isDirect,
+                        false, false, 0, "", p.ok, p.millis, probeMessage(p.error))
+                }
+            }
+            order.distinct().map { map.getValue(it) }
+        }
+    }
+
+    /** 去掉各层探测自己加的前缀，设置页只需要那句原因。 */
+    private fun probeMessage(error: IOException?): String {
+        if (error == null) return ""
+        return clean(error.message.orEmpty()).removePrefix("下载探测失败：")
+    }
+
     private fun probeApi(client: OkHttpClient, candidate: UpdateCandidate): ApiProbe {
         val started = System.nanoTime()
         return try {

@@ -201,6 +201,23 @@ object UpdateMirrors {
 data class UpdateCandidate(val id: String, val name: String, val url: String, val isDirect: Boolean)
 
 /**
+ * 设置页"测速"那一行：同一条源查更新与取安装包各测一次。
+ * [apiSupported] 为假表示这条模板本来就接不住 api.github.com（{path} 模板），不是失败。
+ */
+data class SourceProbe(
+    val id: String,
+    val name: String,
+    val isDirect: Boolean,
+    val apiSupported: Boolean,
+    val apiOk: Boolean,
+    val apiMillis: Long,
+    val apiError: String,
+    val assetOk: Boolean,
+    val assetMillis: Long,
+    val assetError: String,
+)
+
+/**
  * 设置里那一份源口径。直连是一个开关，镜像是一张可增删改的表；
  * [candidates] 只把**启用且展开得出来**的项交出去，顺序仅用于并列兜底（真正先后由测速定）。
  */

@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -131,6 +132,35 @@ class UpdateApiSourcesTest {
         }
     }
 
+    @Test
+    fun probeReportsBothSidesOfEverySource() = runBlocking {
+        val sources = mirrors(
+            mirror("fast", "/fast/"),
+            mirror("broken", "/broken/"),
+            // {path} 模板接不住 api.github.com：检查那一侧标"不支持"，下载那一侧照常能测
+            UpdateMirror("pathy", "pathy", "http://127.0.0.1:$port/apk/{path}", true, true),
+        )
+
+        val results = UpdateApi.probe(client, sources)
+        assertEquals(3, results.size)
+
+        val fast = results.first { it.id == "fast" }
+        assertTrue(fast.apiSupported)
+        assertTrue(fast.apiOk)
+        assertTrue(fast.assetOk)
+
+        val broken = results.first { it.id == "broken" }
+        assertTrue(broken.apiSupported)
+        assertFalse(broken.apiOk)
+        assertFalse(broken.assetOk)
+        assertTrue(broken.apiError, broken.apiError.contains("HTTP 500"))
+
+        val pathy = results.first { it.id == "pathy" }
+        assertFalse(pathy.apiSupported)
+        assertFalse(pathy.apiOk)
+        assertTrue(pathy.assetOk)
+    }
+
     // ---- 本地服务器 ----
 
     private fun handle(ex: HttpExchange) {
@@ -140,7 +170,8 @@ class UpdateApiSourcesTest {
             when {
                 path.startsWith("/fast/") -> respond(ex, 200, releases("android-v9.9.9").toByteArray())
                 path.startsWith("/slow/") -> {
-                    Thread.sleep(300)
+                    // 与快源拉开足够大的差距：并行编译/别的用例抢 CPU 时，几百毫秒的薄差距会翻车
+                    Thread.sleep(800)
                     respond(ex, 200, releases("android-v8.8.8").toByteArray())
                 }
                 path.startsWith("/apk/") -> respond(ex, 200, payload())

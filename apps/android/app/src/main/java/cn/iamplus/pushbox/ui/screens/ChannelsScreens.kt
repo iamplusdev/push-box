@@ -118,8 +118,11 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.iamplus.pushbox.net.PushBoxApi
+import cn.iamplus.pushbox.net.SourceProbe
+import cn.iamplus.pushbox.net.UpdateMirror
+import cn.iamplus.pushbox.net.UpdateMirrors
+import cn.iamplus.pushbox.net.UpdateNetwork
 import cn.iamplus.pushbox.net.UpdateProxyMode
-import cn.iamplus.pushbox.net.UpdateSourceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1058,8 +1061,8 @@ internal fun DeviceRow(dev: PushBoxApi.DeviceInfo, busy: Boolean, onRevoke: () -
     }
 }
 
-/** 关于页的版本块：自动检查开关 + 手动"检查更新"。查到新版只把它交给根节点的 [UpdateConfirmDialog]，
- *  下载并安装这一步统一在那只确认框里点，和冷启动静默查到的走同一条路。 */
+/** 关于页的版本块：自动检查开关、更新网络、镜像表 + 手动"检查更新"。查到新版只把它交给根节点的
+ *  [UpdateConfirmDialog]，下载并安装这一步统一在那只确认框里点，和冷启动静默查到的走同一条路。 */
 @Composable
 internal fun UpdateControls(context: android.content.Context, app: App, vm: SettingsViewModel) {
     val bodyMedium = MaterialTheme.typography.bodyMedium
@@ -1070,6 +1073,29 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
     val current = remember { cn.iamplus.pushbox.net.UpdateApi.currentVersion(context).versionName }
     val autoCheck by app.autoCheckUpdate.collectAsState()
     val network by app.updateNetwork.collectAsState()
+    val probes by vm.probes.collectAsState()
+    val probing by vm.probing.collectAsState()
+    val probeNote by vm.probeNote.collectAsState()
+
+    // 编辑草稿：""=新建，其余=正在改的那条 id；null=收起。String 存得住，转屏不会丢输入
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var draftName by rememberSaveable { mutableStateOf("") }
+    var draftTemplate by rememberSaveable { mutableStateOf("") }
+    var draftForApi by rememberSaveable { mutableStateOf(true) }
+    val newMirrorName = stringResource(R.string.update_mirror_new_name)
+
+    // 配置一改旧的测速数字就作废：行上留着上一份模板的毫秒数是这类页面最容易骗人的地方
+    fun setNetwork(next: UpdateNetwork) {
+        vm.invalidateProbes()
+        app.setUpdateNetwork(next)
+    }
+
+    fun openEditor(mirror: UpdateMirror?) {
+        editing = mirror?.id ?: ""
+        draftName = mirror?.name ?: newMirrorName
+        draftTemplate = mirror?.template ?: ""
+        draftForApi = mirror?.forApi ?: true
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         androidx.compose.foundation.layout.Row(
@@ -1083,17 +1109,17 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
             Switch(checked = autoCheck, onCheckedChange = { app.setAutoCheckUpdate(it) })
         }
         HorizontalDivider()
-        // 更新网络：只影响更新流量。没有代理软件时直连 GitHub 常常连不上，所以源默认自动回退
+        // 更新网络：只影响更新流量。没有代理软件时直连 GitHub 常常连不上，所以镜像默认参与
         Text(stringResource(R.string.update_proxy_label), style = bodyMedium)
         androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ChoiceChip(stringResource(R.string.update_proxy_system), network.proxy == UpdateProxyMode.System) {
-                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.System))
+                setNetwork(network.copy(proxy = UpdateProxyMode.System))
             }
             ChoiceChip(stringResource(R.string.update_proxy_direct), network.proxy == UpdateProxyMode.Direct) {
-                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.Direct))
+                setNetwork(network.copy(proxy = UpdateProxyMode.Direct))
             }
             ChoiceChip(stringResource(R.string.update_proxy_custom), network.proxy == UpdateProxyMode.Custom) {
-                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.Custom))
+                setNetwork(network.copy(proxy = UpdateProxyMode.Custom))
             }
         }
         if (network.proxy == UpdateProxyMode.Custom) {
@@ -1105,27 +1131,101 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
                 modifier = Modifier.fillMaxWidth())
             Text(stringResource(R.string.update_proxy_address_desc), style = bodyMedium, color = variant)
         }
-        Text(stringResource(R.string.update_source_label), style = bodyMedium)
-        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChoiceChip(stringResource(R.string.update_source_auto), network.source == UpdateSourceMode.Auto) {
-                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Auto))
+        HorizontalDivider()
+        SwitchRow(stringResource(R.string.update_direct_label),
+            stringResource(R.string.update_direct_desc),
+            checked = network.direct) { setNetwork(network.copy(direct = it)) }
+        probes["direct"]?.takeIf { network.direct }?.let {
+            Text(probeStatus(it), style = bodyMedium, color = variant)
+        }
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text(stringResource(R.string.update_mirrors_title), style = bodyMedium,
+                modifier = Modifier.weight(1f))
+            TextButton(onClick = { openEditor(null) }) {
+                Text(stringResource(R.string.update_mirror_add))
             }
-            ChoiceChip(stringResource(R.string.update_source_direct), network.source == UpdateSourceMode.Direct) {
-                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Direct))
+            TextButton(onClick = { vm.probeSources(network) }, enabled = !probing) {
+                Text(stringResource(if (probing) R.string.update_mirror_probing_short
+                else R.string.update_mirror_probe))
             }
-            ChoiceChip(stringResource(R.string.update_source_custom), network.source == UpdateSourceMode.Custom) {
-                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Custom))
+            TextButton(onClick = {
+                setNetwork(network.copy(direct = true, mirrors = UpdateMirrors.DEFAULTS))
+                editing = null
+            }) { Text(stringResource(R.string.update_mirror_reset)) }
+        }
+        if (network.mirrors.isEmpty()) {
+            Text(stringResource(R.string.update_mirror_none), style = bodyMedium, color = variant)
+        }
+        network.mirrors.forEachIndexed { index, mirror ->
+            if (index > 0) HorizontalDivider()
+            MirrorRow(
+                mirror = mirror,
+                probe = probes[mirror.id],
+                probing = probing,
+                onToggle = { enabled ->
+                    setNetwork(network.copy(mirrors = network.mirrors.map {
+                        if (it.id == mirror.id) it.copy(enabled = enabled) else it
+                    }))
+                },
+                onEdit = { openEditor(mirror) },
+                onDelete = {
+                    setNetwork(network.copy(mirrors = network.mirrors.filter { it.id != mirror.id }))
+                    if (editing == mirror.id) editing = null
+                })
+        }
+        if (editing != null) {
+            val templateError = if (draftTemplate.isBlank()) null
+            else UpdateMirror.isValidTemplate(draftTemplate, draftForApi)
+            val canSave = UpdateMirror.isValidTemplate(draftTemplate, draftForApi) == null
+            val pathTemplate = draftTemplate.contains(UpdateMirror.PATH_TOKEN)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 4.dp)) {
+                Text(stringResource(if (editing == "") R.string.update_mirror_add_title
+                else R.string.update_mirror_edit_title), style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(value = draftName, onValueChange = { draftName = it },
+                    label = { Text(stringResource(R.string.update_mirror_name)) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = draftTemplate, onValueChange = { draftTemplate = it },
+                    label = { Text(stringResource(R.string.update_mirror_template)) },
+                    singleLine = true, isError = templateError != null,
+                    modifier = Modifier.fillMaxWidth())
+                templateError?.let {
+                    Text(it, style = bodyMedium, color = MaterialTheme.colorScheme.error)
+                }
+                Text(stringResource(R.string.update_mirror_template_hint), style = bodyMedium,
+                    color = variant)
+                SwitchRow(stringResource(R.string.update_mirror_api),
+                    stringResource(R.string.update_mirror_api_desc),
+                    checked = draftForApi && !pathTemplate,
+                    enabled = !pathTemplate) { draftForApi = it }
+                androidx.compose.foundation.layout.Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { editing = null }) {
+                        Text(stringResource(R.string.update_mirror_cancel))
+                    }
+                    TextButton(enabled = canSave, onClick = {
+                        val template = draftTemplate.trim()
+                        val forApi = draftForApi && !template.contains(UpdateMirror.PATH_TOKEN)
+                        val name = draftName.trim().ifBlank { newMirrorName }
+                        val next = if (editing == "") {
+                            network.mirrors + UpdateMirror(
+                                id = nextMirrorId(network.mirrors), name = name,
+                                template = template, forApi = forApi, enabled = true)
+                        } else {
+                            network.mirrors.map {
+                                if (it.id == editing) it.copy(name = name, template = template, forApi = forApi)
+                                else it
+                            }
+                        }
+                        setNetwork(network.copy(mirrors = next))
+                        editing = null
+                    }) { Text(stringResource(R.string.update_mirror_save)) }
+                }
             }
         }
-        if (network.source == UpdateSourceMode.Custom) {
-            OutlinedTextField(
-                value = network.sourcePrefix,
-                onValueChange = { app.setUpdateNetwork(network.withSourcePrefix(it)) },
-                label = { Text(stringResource(R.string.update_source_prefix)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth())
-            Text(stringResource(R.string.update_source_prefix_desc), style = bodyMedium, color = variant)
-        }
+        Text(stringResource(R.string.update_mirror_probe_hint), style = bodyMedium, color = variant)
+        probeNote?.let { Text(it, style = bodyMedium, color = variant) }
         Text(stringResource(R.string.update_network_desc), style = bodyMedium, color = variant)
         androidx.compose.foundation.layout.Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1143,6 +1243,67 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
         error?.let { Text(it, style = bodyMedium, color = MaterialTheme.colorScheme.error) }
     }
 }
+
+/** 镜像表的一行：名字、模板、这一条的测速结果，右侧是启用开关，底下是编辑/删除。 */
+@Composable
+private fun MirrorRow(
+    mirror: UpdateMirror,
+    probe: SourceProbe?,
+    probing: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(mirror.name, style = MaterialTheme.typography.titleMedium)
+                Text(mirror.template, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Switch(checked = mirror.enabled, onCheckedChange = onToggle)
+        }
+        val statusText = when {
+            !mirror.enabled -> stringResource(R.string.update_mirror_disabled)
+            probing -> stringResource(R.string.update_mirror_probing)
+            probe != null -> probeStatus(probe)
+            else -> stringResource(R.string.update_mirror_untested)
+        }
+        Text(statusText, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (mirror.note.isNotEmpty()) {
+            Text(mirror.note, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onEdit) { Text(stringResource(R.string.update_mirror_edit)) }
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.update_mirror_delete)) }
+        }
+    }
+}
+
+/** "检查 120 ms · 下载 80 ms" 这一类读数；失败就把原因截短接在后面，不把整段堆栈甩进设置页。 */
+@Composable
+private fun probeStatus(probe: SourceProbe): String {
+    fun short(text: String) = if (text.length > 60) text.take(60) + "…" else text
+    val check = when {
+        !probe.apiSupported -> stringResource(R.string.probe_check_unsupported)
+        probe.apiOk -> stringResource(R.string.probe_check_ms, probe.apiMillis)
+        else -> stringResource(R.string.probe_check_fail, short(probe.apiError))
+    }
+    val download = if (probe.assetOk) stringResource(R.string.probe_download_ms, probe.assetMillis)
+    else stringResource(R.string.probe_download_fail, short(probe.assetError))
+    return "$check · $download"
+}
+
+/** 新建镜像的 id：custom-N 里挑最小的空位，和手工写进 settings 的那些行不打架。 */
+private fun nextMirrorId(mirrors: List<UpdateMirror>): String {
+    val used = mirrors.map { it.id }.toSet()
+    return generateSequence(1) { it + 1 }.map { "custom-$it" }.first { it !in used }
+}
+
 
 /**
  * 发现新版的确认框：挂在 [PushBoxRoot] 上观察 App.pendingUpdate。
