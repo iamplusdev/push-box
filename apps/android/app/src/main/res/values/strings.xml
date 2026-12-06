@@ -289,9 +289,10 @@
     <string name="update_proxy_custom">自定义</string>
     <string name="update_proxy_address">代理地址</string>
     <string name="update_proxy_address_desc">形如 127.0.0.1:7890，也支持 socks5://127.0.0.1:1080；留空或写歪按跟随系统走</string>
+    <string name="update_proxy_scope">代理只作用于「允许直连 GitHub」这条源；镜像加速始终直连，不经过代理。</string>
     <string name="update_source_label">下载源</string>
     <string name="update_direct_label">允许直连 GitHub</string>
-    <string name="update_direct_desc">直连和启用的镜像并发测速，谁先给出可用结果就用谁；关掉就只走镜像。</string>
+    <string name="update_direct_desc">这一路按上面的代理走；关掉就只走镜像。直连和启用的镜像并发测速，谁先给出可用结果就用谁。</string>
     <string name="update_mirrors_title">镜像</string>
     <string name="update_mirror_add">添加</string>
     <string name="update_mirror_probe">测速</string>
@@ -313,7 +314,7 @@
     <string name="update_mirror_add_title">添加镜像</string>
     <string name="update_mirror_edit_title">编辑镜像</string>
     <string name="update_mirror_new_name">新镜像</string>
-    <string name="update_mirror_probe_hint">测速对每条源各测一次查更新与取安装包，下载探测只读前 64KB，结果仅作参考。</string>
+    <string name="update_mirror_probe_hint">镜像加速＝直接连镜像，不走代理。测速对每条源各测一次查更新与取安装包，下载探测只读前 64KB，结果仅作参考。</string>
     <string name="update_mirror_probe_none">没有启用的直连或镜像，先勾一条再测。</string>
     <string name="update_probing">正在测检查与下载（最多二十来秒）…</string>
     <string name="update_probed">测速完成（%1$s）；下载探测只读前 64KB，结果仅作参考。</string>
@@ -323,7 +324,7 @@
     <string name="probe_check_unsupported">不查接口</string>
     <string name="probe_download_ms">下载 %1$d ms</string>
     <string name="probe_download_fail">下载失败：%1$s</string>
-    <string name="update_network_desc">以上只影响更新检查与下载，消息收发不受影响。直连与启用的镜像并发测速，哪条先给出可用结果就用哪条。</string>
+    <string name="update_network_desc">以上只影响更新检查与下载，消息收发不受影响。代理只作用于直连 GitHub，镜像始终直连；直连与启用的镜像并发测速，哪条先给出可用结果就用哪条。</string>
     <string name="confirm_ok">确定</string>
     <string name="confirm_cancel">取消</string>
     <!-- 纯浏览型弹窗（频道操作）的出口：那里没有"确定"这个动作，写"关闭"才是人话 -->

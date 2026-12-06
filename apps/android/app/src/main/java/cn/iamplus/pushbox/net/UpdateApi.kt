@@ -84,9 +84,10 @@ object UpdateApi {
         val candidates = network.sources.candidates(RELEASES_URL, forApi = true)
         if (candidates.isEmpty()) throw IOException("更新检查失败：没有启用的更新源")
 
-        val client = clientFor(baseClient, network)
         // 只有一条就别测了：测速那趟请求本身就是这次检查，省一次往返
-        if (candidates.size == 1) return@withContext checkOne(client, candidates[0].url)
+        if (candidates.size == 1) {
+            return@withContext checkOne(sourceClient(baseClient, network, candidates[0]), candidates[0].url)
+        }
 
         val key = cacheKey("check", candidates)
         val cached = SourceCache.get(key, cacheTtlMillis)
@@ -95,7 +96,7 @@ object UpdateApi {
         val first = cached?.let { id -> candidates.firstOrNull { it.id == id } }
         if (first != null) {
             try {
-                val latest = checkOne(client, first.url)
+                val latest = checkOne(sourceClient(baseClient, network, first), first.url)
                 SourceCache.put(key, first.id, cacheTtlMillis)
                 return@withContext latest
             } catch (e: IOException) {
@@ -104,7 +105,9 @@ object UpdateApi {
         }
 
         val rest = if (first == null) candidates else candidates - first
-        val probes = coroutineScope { rest.map { c -> async { probeApi(client, c) } }.awaitAll() }
+        val probes = coroutineScope {
+            rest.map { c -> async { probeApi(sourceClient(baseClient, network, c), c) } }.awaitAll()
+        }
         for (probe in probes) probe.error?.let { failures += probe.candidate to it }
 
         val best = probes.filter { it.latest != null }.minByOrNull { it.millis }
@@ -129,11 +132,12 @@ object UpdateApi {
         assetUrl: String? = null): List<SourceProbe> = withContext(Dispatchers.IO) {
         val apiCandidates = network.sources.candidates(RELEASES_URL, forApi = true)
         val assetCandidates = network.sources.candidates(assetUrl ?: SAMPLE_ASSET_URL, forApi = false)
-        val client = clientFor(baseClient, network)
 
         coroutineScope {
             // 两组同时发：先启任务再 await，别让检查跑完才去摸下载
-            val apiTask = async { apiCandidates.map { c -> async { probeApi(client, c) } }.awaitAll() }
+            val apiTask = async {
+                apiCandidates.map { c -> async { probeApi(sourceClient(baseClient, network, c), c) } }.awaitAll()
+            }
             val assetTask = async {
                 assetCandidates.map { c -> async { probeAsset(baseClient, c, network) } }.awaitAll()
             }
@@ -218,8 +222,18 @@ object UpdateApi {
         }
     }
 
+    /**
+     * 镜像加速＝直接连镜像：镜像候选强制 NO_PROXY，代理那一档只作用于"直连 GitHub"这一条。
+     * 否则配了代理的人会发现镜像也绕代理走，既慢又说明不了"镜像能通"。
+     */
+    private fun sourceClient(base: OkHttpClient, network: UpdateNetwork,
+        candidate: UpdateCandidate): OkHttpClient =
+        clientFor(base, network, bypassProxy = !candidate.isDirect)
+
     /** 按设置里那一档代理落到 OkHttp：默认就是系统 ProxySelector；自定义填歪了也按系统走。 */
-    private fun clientFor(base: OkHttpClient, network: UpdateNetwork): OkHttpClient {
+    private fun clientFor(base: OkHttpClient, network: UpdateNetwork,
+        bypassProxy: Boolean = false): OkHttpClient {
+        if (bypassProxy) return base.newBuilder().proxy(Proxy.NO_PROXY).build()
         val custom = if (network.proxy == UpdateProxyMode.Custom) network.proxyOrNull() else null
         return base.newBuilder().apply {
             when (network.proxy) {
@@ -247,7 +261,7 @@ object UpdateApi {
 
         // 只有一条就别测了：测速读的 64KB 和真正下载的第一步是同一份流量
         if (candidates.size == 1) {
-            downloadOne(baseClient, candidates[0].url, dest, network, onProgress)
+            downloadOne(baseClient, candidates[0], dest, network, onProgress)
             return@withContext
         }
 
@@ -258,7 +272,7 @@ object UpdateApi {
         val first = cached?.let { id -> candidates.firstOrNull { it.id == id } }
         if (first != null) {
             try {
-                downloadOne(baseClient, first.url, dest, network, onProgress)
+                downloadOne(baseClient, first, dest, network, onProgress)
                 SourceCache.put(key, first.id, cacheTtlMillis)
                 return@withContext
             } catch (e: IOException) {
@@ -279,7 +293,7 @@ object UpdateApi {
         SourceCache.put(key, order[0].id, cacheTtlMillis)
         for (candidate in order) {
             try {
-                downloadOne(baseClient, candidate.url, dest, network, onProgress)
+                downloadOne(baseClient, candidate, dest, network, onProgress)
                 return@withContext
             } catch (e: IOException) {
                 failures += candidate to e
@@ -301,7 +315,7 @@ object UpdateApi {
         network: UpdateNetwork): AssetProbe {
         val started = System.nanoTime()
         return try {
-            val client = probeClient(clientFor(baseClient, network))
+            val client = probeClient(sourceClient(baseClient, network, candidate))
             val request = Request.Builder().url(candidate.url)
                 .header("User-Agent", "PushBox-Android")
                 // 只取前 64KB；服务端不认 Range 时也无妨，读满就放开连接
@@ -332,13 +346,13 @@ object UpdateApi {
         }
     }
 
-    private fun downloadOne(baseClient: OkHttpClient, url: String, dest: File,
+    private fun downloadOne(baseClient: OkHttpClient, candidate: UpdateCandidate, dest: File,
         network: UpdateNetwork, onProgress: (downloaded: Long, total: Long) -> Unit) {
-        val client = clientFor(baseClient, network).newBuilder()
+        val client = sourceClient(baseClient, network, candidate).newBuilder()
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .build()
-        val request = Request.Builder().url(url)
+        val request = Request.Builder().url(candidate.url)
             .header("User-Agent", "PushBox-Android").build()
         dest.parentFile?.mkdirs()
         val temp = File(dest.parentFile, dest.name + ".tmp")

@@ -161,6 +161,30 @@ class UpdateApiSourcesTest {
         assertTrue(pathy.assetOk)
     }
 
+    /**
+     * 镜像加速＝直接连镜像：代理配成一条死地址，镜像照样要能查、能下。
+     * 旧行为（镜像也走代理）在这里会直接连不上代理而失败。
+     */
+    @Test
+    fun aDeadProxyDoesNotBlockTheMirrorOnCheck() = runBlocking {
+        val network = UpdateNetwork(proxy = UpdateProxyMode.Custom, proxyAddress = "127.0.0.1:1",
+            direct = false, mirrors = listOf(mirror("fast", "/fast/")))
+
+        assertEquals("9.9.9", UpdateApi.check(client, network, cacheTtlMillis = 0).version)
+    }
+
+    @Test
+    fun aDeadProxyDoesNotBlockTheMirrorOnDownload() = runBlocking {
+        val network = UpdateNetwork(proxy = UpdateProxyMode.Custom, proxyAddress = "127.0.0.1:1",
+            direct = false, mirrors = listOf(mirror("apk", "/apk/")))
+        val dest = File(tempDir(), "pushbox-update.apk")
+
+        UpdateApi.download(client, "https://github.com/o/r/releases/download/v1/a.apk",
+            dest, network, cacheTtlMillis = 0) { _, _ -> }
+
+        assertArrayEquals(payload(), dest.readBytes())
+    }
+
     // ---- 本地服务器 ----
 
     private fun handle(ex: HttpExchange) {

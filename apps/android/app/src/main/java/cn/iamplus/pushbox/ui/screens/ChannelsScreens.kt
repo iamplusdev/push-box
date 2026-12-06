@@ -1131,6 +1131,7 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
                 modifier = Modifier.fillMaxWidth())
             Text(stringResource(R.string.update_proxy_address_desc), style = bodyMedium, color = variant)
         }
+        Text(stringResource(R.string.update_proxy_scope), style = bodyMedium, color = variant)
         HorizontalDivider()
         SwitchRow(stringResource(R.string.update_direct_label),
             stringResource(R.string.update_direct_desc),
