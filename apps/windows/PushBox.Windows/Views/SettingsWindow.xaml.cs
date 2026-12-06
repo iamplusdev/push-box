@@ -62,6 +62,9 @@ public partial class SettingsWindow : Window
     /// <summary>回填主题下拉时同样压掉一次 SelectionChanged——刷新的结果不该被当成换档去落盘。</summary>
     private bool _themeLoading;
 
+    /// <summary>回填更新网络（代理/源）时同理：读出来的状态不是一次用户改动。</summary>
+    private bool _updateNetworkLoading;
+
     /// <summary>一次只让一个写操作在飞：治理页那堆按钮点两下就是两次 PUT，服务端会按后到那条落库。</summary>
     private bool _busy;
 
@@ -83,6 +86,8 @@ public partial class SettingsWindow : Window
         PreviewKeyDown += OnPreviewKeyDown;
         // 下拉的项先于回填挂上：SelectedIndex 落在没有 ItemsSource 的空列表上会被压回 -1
         ThemeBox.ItemsSource = SettingsModel.ThemeLabels;
+        UpdateProxyBox.ItemsSource = SettingsModel.ProxyLabels;
+        UpdateSourceBox.ItemsSource = SettingsModel.SourceLabels;
         LogPathText.Text = AppLog.DirectoryFor();
         ApplyToControls();
         AboutVersion.Text = "版本 " + UpdateClient.CurrentVersion();
@@ -618,6 +623,19 @@ public partial class SettingsWindow : Window
         _themeLoading = true;
         ThemeBox.SelectedIndex = SettingsModel.ThemeIndexOf(_settings.Theme);
         _themeLoading = false;
+
+        _updateNetworkLoading = true;
+        UpdateProxyBox.SelectedIndex = SettingsModel.ProxyModeIndexOf(_settings.UpdateProxy);
+        UpdateProxyAddress.Text = _settings.UpdateProxyAddress;
+        var customProxy = _settings.UpdateProxy == UpdateProxyMode.Custom;
+        UpdateProxyAddress.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProxyHint.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceBox.SelectedIndex = SettingsModel.SourceModeIndexOf(_settings.UpdateSource);
+        UpdateSourcePrefix.Text = _settings.UpdateSourcePrefix;
+        var customSource = _settings.UpdateSource == UpdateSourceMode.Custom;
+        UpdateSourcePrefix.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceHint.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
+        _updateNetworkLoading = false;
     }
 
     private void OnToggleNotifications(object sender, RoutedEventArgs e) =>
@@ -692,7 +710,7 @@ public partial class SettingsWindow : Window
         UpdateHint.Text = string.Empty;
         try
         {
-            var result = await _update.CheckAsync();
+            var result = await _update.CheckAsync(_settings);
             if (!result.Ok)
             {
                 UpdateStatus.Text = string.Empty;
@@ -731,6 +749,35 @@ public partial class SettingsWindow : Window
     /// <summary>启动自动检查开关：关掉后 App 冷启动那一趟 GitHub 请求就不发了（只留这里的手动按钮）。</summary>
     private void OnToggleAutoCheck(object sender, RoutedEventArgs e) =>
         Update(_settings with { AutoCheckUpdate = AutoCheckOn.IsChecked == true });
+
+    /// <summary>更新网络的三处输入：选中/失焦即落盘，下一次检查与下载就按新的一档走。</summary>
+    private void OnUpdateProxyChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updateNetworkLoading) return;
+        Update(_settings with { UpdateProxy = SettingsModel.ProxyModeOf(UpdateProxyBox.SelectedIndex) });
+    }
+
+    private void OnUpdateProxyAddressEdited(object sender, RoutedEventArgs e)
+    {
+        if (_updateNetworkLoading) return;
+        var address = UpdateProxyAddress.Text.Trim();
+        if (address == _settings.UpdateProxyAddress) return;
+        Update(_settings with { UpdateProxyAddress = address });
+    }
+
+    private void OnUpdateSourceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updateNetworkLoading) return;
+        Update(_settings with { UpdateSource = SettingsModel.SourceModeOf(UpdateSourceBox.SelectedIndex) });
+    }
+
+    private void OnUpdateSourcePrefixEdited(object sender, RoutedEventArgs e)
+    {
+        if (_updateNetworkLoading) return;
+        var prefix = UpdateSourcePrefix.Text.Trim();
+        if (prefix == _settings.UpdateSourcePrefix) return;
+        Update(_settings with { UpdateSourcePrefix = prefix });
+    }
 
     /// <summary>这一页的检查态：状态那句结论 + 出错那句话。下载进度与结果都在确认框里，不在这里。</summary>
     public string ProbeUpdateStatus => UpdateStatus.Text;

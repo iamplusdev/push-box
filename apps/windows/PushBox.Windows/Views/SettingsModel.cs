@@ -532,6 +532,24 @@ public sealed class SettingsModel
         _ => 0
     };
 
+    /// <summary>更新源下拉的三项，顺序就是 <see cref="SourceModeOf"/> 给出的下标。</summary>
+    public static IReadOnlyList<string> SourceLabels { get; } = new[] { "自动回退", "仅直连", "自定义镜像" };
+
+    /// <summary>下游下标 → 源档位。越界按"自动回退"处理。</summary>
+    public static UpdateSourceMode SourceModeOf(int index) => index switch
+    {
+        1 => UpdateSourceMode.Direct,
+        2 => UpdateSourceMode.Custom,
+        _ => UpdateSourceMode.Auto
+    };
+
+    public static int SourceModeIndexOf(UpdateSourceMode mode) => mode switch
+    {
+        UpdateSourceMode.Direct => 1,
+        UpdateSourceMode.Custom => 2,
+        _ => 0
+    };
+
     // ---- 通知（本机开关）------------------------------------------------------------------------------
 
     /// <summary>分钟数 → "HH:mm"，界面上起止两格读的就是这个形状（与 <see cref="MinuteOf"/> 互为逆）。</summary>

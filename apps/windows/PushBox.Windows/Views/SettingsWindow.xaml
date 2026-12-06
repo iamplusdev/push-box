@@ -606,7 +606,44 @@
                     <TextBlock Text="更新检查走 GitHub Releases 的公开接口，与你在「通知」之外配置的业务服务器无关；未登录限额 60 次/小时，所以下载这一步要你亲手点。发现新版会先弹确认框，点「下载并安装」才会取包，装完再点一次系统安装。"
                                Style="{DynamicResource Text.Label}" Margin="0,10,0,0" TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Secondary}" />
-                    <CheckBox x:Name="AutoCheckOn" Content="启动时自动检查更新" FontSize="{x:Static controls:MarkdownStyle.SmallSize}" Margin="0,12,0,0"
+
+                    <!-- 更新网络：只作用于这扇应用自己的更新流量（检查 + 下载），不碰消息连接。
+                         没有代理软件时直连 GitHub 常常连不上，所以默认给"自动回退"：先直连，失败再试内置镜像 -->
+                    <TextBlock Text="更新网络" Style="{DynamicResource Text.Small}" Margin="0,14,0,0"
+                               Foreground="{DynamicResource Fg.Primary}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <TextBlock Text="下载代理" Style="{DynamicResource Text.Small}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg.Primary}" />
+                        <ComboBox x:Name="UpdateProxyBox" Width="130" Margin="12,0,0,0"
+                                  AutomationProperties.Name="更新代理"
+                                  SelectionChanged="OnUpdateProxyChanged" />
+                    </StackPanel>
+                    <TextBox x:Name="UpdateProxyAddress" Margin="0,8,0,0" Visibility="Collapsed"
+                             AutomationProperties.Name="更新代理地址"
+                             LostFocus="OnUpdateProxyAddressEdited" />
+                    <TextBlock x:Name="UpdateProxyHint" Style="{DynamicResource Text.Label}" Margin="0,6,0,0"
+                               Visibility="Collapsed" TextWrapping="Wrap"
+                               Text="形如 127.0.0.1:7890；留空或写法无效时按“跟随系统”走"
+                               Foreground="{DynamicResource Fg.Secondary}" />
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <TextBlock Text="下载源" Style="{DynamicResource Text.Small}" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource Fg.Primary}" />
+                        <ComboBox x:Name="UpdateSourceBox" Width="130" Margin="12,0,0,0"
+                                  AutomationProperties.Name="更新下载源"
+                                  SelectionChanged="OnUpdateSourceChanged" />
+                    </StackPanel>
+                    <TextBox x:Name="UpdateSourcePrefix" Margin="0,8,0,0" Visibility="Collapsed"
+                             AutomationProperties.Name="自定义镜像前缀"
+                             LostFocus="OnUpdateSourcePrefixEdited" />
+                    <TextBlock x:Name="UpdateSourceHint" Style="{DynamicResource Text.Label}" Margin="0,6,0,0"
+                               Visibility="Collapsed" TextWrapping="Wrap"
+                               Text="填镜像前缀，形如 gh-proxy.com；下载时会拼成「前缀 + 原始地址」"
+                               Foreground="{DynamicResource Fg.Secondary}" />
+                    <TextBlock Text="「自动回退」先直连 GitHub，连不上再依次试内置镜像；检查与下载共用这一档，消息收发不受影响。"
+                               Style="{DynamicResource Text.Label}" Margin="0,8,0,0" TextWrapping="Wrap"
+                               Foreground="{DynamicResource Fg.Secondary}" />
+
+                    <CheckBox x:Name="AutoCheckOn" Content="启动时自动检查更新" FontSize="{x:Static controls:MarkdownStyle.SmallSize}" Margin="0,14,0,0"
                               Click="OnToggleAutoCheck" Foreground="{DynamicResource Fg.Primary}" />
                     <Button x:Name="CheckUpdateButton" Content="检查更新" Margin="0,10,0,0"
                             HorizontalAlignment="Left" Click="OnCheckUpdate"

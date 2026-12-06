@@ -166,12 +166,14 @@ public partial class App : Application
     {
         if (_updateCheckedThisProcess || !_settings.AutoCheckUpdate) return;
         _updateCheckedThisProcess = true;
+        // 代理与源在 UI 线程先取一份：后台线程不该去读一个可能被设置页替换中的字段
+        var settings = _settings;
         _ = Task.Run(async () =>
         {
             try
             {
                 var update = new UpdateModel();
-                var latest = await update.NewInstallerOrNullAsync().ConfigureAwait(false);
+                var latest = await update.NewInstallerOrNullAsync(settings).ConfigureAwait(false);
                 if (latest == null) return;
                 AppLog.UpdateFound(latest.Version, UpdateClient.CurrentVersion());
                 _ = Dispatcher.BeginInvoke(() => OpenUpdatePrompt(update, latest));

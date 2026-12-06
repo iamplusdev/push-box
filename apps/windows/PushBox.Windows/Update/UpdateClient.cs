@@ -112,6 +112,65 @@ public sealed record ProxyChoice(UpdateProxyMode Mode = UpdateProxyMode.System, 
     public Uri? Endpoint => AddressOf(Address);
 }
 
+/// <summary>更新走哪条路：直连 GitHub、自动回退（直连失败再依次试内置镜像），或手动锁一个自定义前缀。</summary>
+public enum UpdateSourceMode
+{
+    Auto,
+    Direct,
+    Custom
+}
+
+/// <summary>
+/// 一次下载的"源"口径。前缀的拼法就是 <c>前缀 + 原始 URL</c>——gh-proxy 这类转发服务的约定。
+/// 传 <c>null</c> 表示<b>不启用回退</b>：只直连一次，失败就报。设置里那一档（默认自动回退）由调用方显式给出，
+/// 用例与老调用方拿到的仍是原来的语义。
+/// </summary>
+public sealed record UpdateSource(UpdateSourceMode Mode = UpdateSourceMode.Auto, string Prefix = "")
+{
+    /// <summary>
+    /// 内置镜像，按"值得先试"的顺序。两个都是前缀转发：gh-proxy 连 api.github.com 的 releases 接口也转发；
+    /// ghfast 只代理资产下载（api 那条会 403），所以检查这条路它不参与。
+    /// 2026-12-06 本机无代理探针：gh-proxy 两跳都 200/206，ghfast 资产 206。
+    /// </summary>
+    public static readonly IReadOnlyList<(string Prefix, bool Api)> BuiltInMirrors = new[]
+    {
+        ("https://gh-proxy.com/", true),
+        ("https://ghfast.top/", false)
+    };
+
+    /// <summary>按这一档给出候选 URL，返回顺序就是尝试顺序，至少一条。</summary>
+    public IReadOnlyList<string> UrlsFor(string url)
+    {
+        if (Mode == UpdateSourceMode.Direct) return new[] { url };
+        if (Mode == UpdateSourceMode.Custom && Normalize(Prefix) is { } prefix) return new[] { prefix + url };
+
+        // 自动回退（自定义前缀填歪了也退回这一档）：直连优先，镜像只是连不上时的第二条路
+        var api = Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                  && uri.Host.EndsWith("api.github.com", StringComparison.OrdinalIgnoreCase);
+        var list = new List<string> { url };
+        foreach (var (mirror, apiCapable) in BuiltInMirrors)
+            if (!api || apiCapable) list.Add(mirror + url);
+        return list;
+    }
+
+    /// <summary>自定义前缀归一成 <c>https://host/</c>：允许只填域名，斜杠带不带都行。
+    /// 必须解析出带点的主机名——把 "7890" 拼进去只会得到一个指向陌生主机的地址，不拦下来就是给用户挖坑。</summary>
+    public static string? Normalize(string? prefix)
+    {
+        var value = (prefix ?? "").Trim();
+        if (value.Length == 0) return null;
+        // 光一串数字（"7890"）既不像主机也不该被 Uri 当成 IP 收下——先挡在归一之前
+        if (!value.Contains('.') && !value.Contains(':')) return null;
+        if (!value.Contains("://", StringComparison.Ordinal)) value = "https://" + value;
+        if (!value.EndsWith("/", StringComparison.Ordinal)) value += "/";
+        return Uri.TryCreate(value, UriKind.Absolute, out var uri)
+               && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+               && uri.Host.Contains('.')
+            ? value
+            : null;
+    }
+}
+
 /// <summary>
 /// 更新检查的独立走法：<b>公开 https 的 GitHub API</b>，与用户在设置里填的那台业务服务器毫无关系，
 /// 因此它不进密封盒、不带 Authorization、也不复用 <see cref="DeviceClient"/> 的签名链——
@@ -139,7 +198,7 @@ public sealed class UpdateClient
     private const string InstallerPrefix = "PushBox-Setup-";
     private const string InstallerArch = "win-x64";
 
-    private readonly HttpClient _http;
+    private readonly HttpClient? _http;
     private readonly TimeSpan _checkTimeout;
 
     /// <summary>下载用的客户端按代理口径现造：同一个 <see cref="HttpClientHandler"/> 不能改代理再复用
@@ -151,9 +210,9 @@ public sealed class UpdateClient
         Func<ProxyChoice?, HttpClient>? downloadClient = null)
     {
         _checkTimeout = checkTimeout ?? TimeSpan.FromSeconds(20);
-        _http = http ?? new HttpClient();
-        // 检查这一趟要设超时；真正的 setup.exe 下载走另一个客户端（见 DownloadAsync），那里必须不限时
-        if (http == null) _http.Timeout = _checkTimeout;
+        // 检查这一趟也要按用户选的那一档走网络，所以不在这里造死一只：每次尝试按代理现造（见 CheckOneAsync）。
+        // 注入的（用例的假传输层）原样使用，超时由用例自己管。
+        _http = http;
         _downloadClient = downloadClient ?? CreateDownloadClient;
     }
 
@@ -177,19 +236,54 @@ public sealed class UpdateClient
         return assembly.GetName().Version?.ToString(3) ?? "0.0.0";
     }
 
-    /// <summary>拉最近的 releases，挑出第一条带 windows 安装包的；任何非 2xx 都翻成一句人话，交给界面直接显示。</summary>
-    public async Task<GitHubRelease> CheckLatestAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 拉最近的 releases，挑出第一条带 windows 安装包的；任何非 2xx 都翻成一句人话，交给界面直接显示。
+    /// <paramref name="proxy"/> 是用户选的代理档位，<paramref name="source"/> 是源（直连/自动回退/自定义）：
+    /// 给多条的源会按顺序尝试，前一条连不上或有非 2xx 才轮到下一条；全部失败时报最后一条的原因并注明试了几个源。
+    /// </summary>
+    public async Task<GitHubRelease> CheckLatestAsync(ProxyChoice? proxy = null, UpdateSource? source = null,
+        CancellationToken ct = default)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesUrl);
+        var urls = source?.UrlsFor(ReleasesUrl) ?? new[] { ReleasesUrl };
+        Exception? last = null;
+        for (var i = 0; i < urls.Count; i++)
+        {
+            try
+            {
+                return await CheckOneAsync(urls[i], proxy, ct).ConfigureAwait(false);
+            }
+            catch (HttpRequestException e)
+            {
+                last = e;
+            }
+            catch (JsonException e)
+            {
+                // 有的转发服务出错时回的是 200 + 一页 HTML：解析失败按"这条源不可用"处理，继续试下一条
+                last = new HttpRequestException($"更新检查失败：{urls[i]} 返回的不是 releases 列表", e);
+            }
+        }
+
+        if (last == null) throw new HttpRequestException("更新检查失败：没有可用的更新源");
+        throw urls.Count > 1
+            ? new HttpRequestException($"{last.Message}（已依次尝试 {urls.Count} 个更新源）", last)
+            : last;
+    }
+
+    private async Task<GitHubRelease> CheckOneAsync(string url, ProxyChoice? proxy, CancellationToken ct)
+    {
+        // 检查这一趟也要按用户那一档走网络：默认跟随系统，选了直连/自定义就落到这只现造的客户端上。
+        // 一次检查最长 _checkTimeout；下载则是另一只不限时的客户端（大文件不该被 20 秒掐断）
+        using var owned = _http == null ? new HttpClient(HandlerFor(proxy)) { Timeout = _checkTimeout } : null;
+        var client = _http ?? owned!;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd(UserAgent);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(_checkTimeout);
         HttpResponseMessage response;
         try
         {
-            response = await _http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+            response = await client.SendAsync(request, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -323,12 +417,42 @@ public sealed class UpdateClient
     /// 与 <see cref="Media.MediaCache.Put"/> 同一条"中途被杀不留半个包"的口径（那半个包下次是装不上的）。
     /// 这里必须换一个不限总超时的客户端：一次检查 20 秒足够，但一个几十 MB 的安装包在慢网上不该被 20 秒掐断。
     /// <paramref name="progress"/> 是掐过频的读数（见 <see cref="DownloadMeter"/>），
-    /// <paramref name="proxy"/> 决定这一把走哪条网络——失败重试时可以换一档再试。
+    /// <paramref name="proxy"/> 决定这一把走哪条网络，<paramref name="source"/> 给出候选源：
+    /// 前一条报错（连不上、非 2xx、下断了）就从头换下一条，进度自然重来——半截的临时文件不会留到下一次。
     /// </summary>
     public async Task DownloadAsync(string url, string dest, IProgress<DownloadTick>? progress,
-        ProxyChoice? proxy = null, CancellationToken ct = default)
+        ProxyChoice? proxy = null, UpdateSource? source = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        var urls = source?.UrlsFor(url) ?? new[] { url };
+        Exception? last = null;
+        for (var i = 0; i < urls.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await DownloadOneAsync(urls[i], dest, progress, proxy, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException)
+            {
+                last = e;
+            }
+        }
+
+        if (last == null) throw new HttpRequestException("下载失败：没有可用的下载源");
+        throw urls.Count > 1
+            ? new HttpRequestException($"{last.Message}（已依次尝试 {urls.Count} 个下载源）", last)
+            : last;
+    }
+
+    private async Task DownloadOneAsync(string url, string dest, IProgress<DownloadTick>? progress,
+        ProxyChoice? proxy, CancellationToken ct)
+    {
         var temp = dest + ".tmp";
         try
         {

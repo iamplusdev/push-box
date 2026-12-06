@@ -3,6 +3,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using PushBox.Windows.Data;
+using PushBox.Windows.Settings;
 using PushBox.Windows.Update;
 
 namespace PushBox.Windows.Views;
@@ -41,6 +42,14 @@ public sealed class UpdateModel
 
     public UpdateModel(Update.UpdateClient? client = null) => _client = client ?? new Update.UpdateClient();
 
+    /// <summary>设置里那一档代理 → 检查/下载用的 <see cref="ProxyChoice"/>。只作用于更新流量，业务连接不读它。</summary>
+    public static ProxyChoice ProxyOf(ClientSettings settings) =>
+        new(settings.UpdateProxy, settings.UpdateProxyAddress);
+
+    /// <summary>设置里那一档源 → 候选 URL（默认自动回退：直连失败再试内置镜像）。</summary>
+    public static UpdateSource SourceOf(ClientSettings settings) =>
+        new(settings.UpdateSource, settings.UpdateSourcePrefix);
+
     /// <summary>安装包落哪儿：与库、媒体缓存同根（<c>%LOCALAPPDATA%\PushBox\updates</c>），私有、不进漫游配置。
     /// 用真实文件名而不改名——Inno 的卸载信息里带着它，装完这份留着还能重装。</summary>
     public static string InstallerPathOf(string assetName)
@@ -49,14 +58,16 @@ public sealed class UpdateModel
         return Path.Combine(IdentityStore.DefaultDirectory, "updates", safe);
     }
 
-    /// <summary>拉最新 release，比对本机版本，产出界面要显示的那一句。检查失败翻成 Outcome.Bad。</summary>
-    public async Task<Outcome<UpdateInfo>> CheckAsync(CancellationToken ct = default)
+    /// <summary>拉最新 release，比对本机版本，产出界面要显示的那一句。检查失败翻成 Outcome.Bad。
+    /// 检查也按设置里那一档代理与源走——没有代理时，自动回退会依次试内置镜像。</summary>
+    public async Task<Outcome<UpdateInfo>> CheckAsync(ClientSettings settings, CancellationToken ct = default)
     {
         try
         {
             LastRelease = null;
             var current = Update.UpdateClient.CurrentVersion();
-            var latest = await _client.CheckLatestAsync(ct).ConfigureAwait(false);
+            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourceOf(settings), ct)
+                .ConfigureAwait(false);
             var newer = Update.UpdateClient.IsNewer(latest, current);
             if (newer && latest.HasInstaller) LastRelease = latest;
             return Outcome<UpdateInfo>.Good(new UpdateInfo(current, newer, latest.HasInstaller,
@@ -74,15 +85,16 @@ public sealed class UpdateModel
     /// <c>Close()/Shutdown()</c>，绝不能被 <c>ConfigureAwait(false)</c> 续延挪到线程池上执行。
     /// 所以下载（可在线程池）与拉起（回 UI 线程）分开，由调用方在拿到路径后于 UI 线程完成。
     /// </summary>
-    public async Task<Outcome<string>> DownloadAsync(GitHubRelease latest,
-        IProgress<DownloadTick>? progress, ProxyChoice? proxy = null, CancellationToken ct = default)
+    public async Task<Outcome<string>> DownloadAsync(GitHubRelease latest, ClientSettings settings,
+        IProgress<DownloadTick>? progress, CancellationToken ct = default)
     {
         if (!latest.HasInstaller)
             return Outcome<string>.Bad(new InvalidOperationException("这次没有可下载的安装包"));
         try
         {
             var dest = InstallerPathOf(latest.InstallerName);
-            await _client.DownloadAsync(latest.InstallerUrl!, dest, progress, proxy, ct).ConfigureAwait(false);
+            await _client.DownloadAsync(latest.InstallerUrl!, dest, progress, ProxyOf(settings), SourceOf(settings), ct)
+                .ConfigureAwait(false);
             return Outcome<string>.Good(dest);
         }
         catch (Exception e)
@@ -118,12 +130,13 @@ public sealed class UpdateModel
         : $"剩余约 {Math.Max(1, (int)Math.Ceiling(left.TotalSeconds))} 秒";
 
     /// <summary>供托盘/静默检查复用：只判断"这台有没有可装的新版"，不弹任何界面。</summary>
-    public async Task<GitHubRelease?> NewInstallerOrNullAsync(CancellationToken ct = default)
+    public async Task<GitHubRelease?> NewInstallerOrNullAsync(ClientSettings settings, CancellationToken ct = default)
     {
         try
         {
             var current = Update.UpdateClient.CurrentVersion();
-            var latest = await _client.CheckLatestAsync(ct).ConfigureAwait(false);
+            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourceOf(settings), ct)
+                .ConfigureAwait(false);
             return latest.HasInstaller && Update.UpdateClient.IsNewer(latest, current) ? latest : null;
         }
         catch (Exception)

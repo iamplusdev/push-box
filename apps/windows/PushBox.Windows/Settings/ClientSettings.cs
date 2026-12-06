@@ -60,6 +60,15 @@ public sealed record ClientSettings
     public string UpdateProxyAddress { get; init; } = "";
 
     /// <summary>
+    /// 更新走哪个源（默认自动回退）。没有代理软件时直连 GitHub 常常连不上：自动回退先直连，
+    /// 失败后依次试内置镜像（<see cref="Update.UpdateSource.BuiltInMirrors"/>），两者都只影响更新流量。
+    /// </summary>
+    public UpdateSourceMode UpdateSource { get; init; } = UpdateSourceMode.Auto;
+
+    /// <summary>自定义镜像前缀（<c>gh-proxy.com</c>）；拼法是前缀 + 原始 URL。填歪了按自动回退走，不拦检查。</summary>
+    public string UpdateSourcePrefix { get; init; } = "";
+
+    /// <summary>
     /// 主窗几何（<c>Views.WindowGeometry</c> 的五个数）。用可空是因为"没记过"和"记成 0,0"含义不同：
     /// 前者该走默认尺寸再夹工作区，后者是用户真的把窗口拖到了左上角。五项要么都有、要么都没有，
     /// 恢复时缺一项就整体按没记过处理（见 <c>App.GeometryOf</c>）。
@@ -127,6 +136,8 @@ public sealed record ClientSettings
             Theme = ThemeOf(root),
             UpdateProxy = ProxyModeOf(root),
             UpdateProxyAddress = Text(root, "update_proxy_address"),
+            UpdateSource = SourceModeOf(root),
+            UpdateSourcePrefix = Text(root, "update_source_prefix"),
             WindowLeft = Number(root, "window_left"),
             WindowTop = Number(root, "window_top"),
             WindowWidth = Number(root, "window_width"),
@@ -154,6 +165,8 @@ public sealed record ClientSettings
             ["theme"] = ThemeKey(Theme),
             ["update_proxy"] = ProxyKey(UpdateProxy),
             ["update_proxy_address"] = UpdateProxyAddress,
+            ["update_source"] = SourceKey(UpdateSource),
+            ["update_source_prefix"] = UpdateSourcePrefix,
             // 没记过时写 null：读回来还是 null，不会被当成"窗口在 (0,0)"或"列宽 0"
             ["window_left"] = WindowLeft,
             ["window_top"] = WindowTop,
@@ -209,6 +222,25 @@ public sealed record ClientSettings
         UpdateProxyMode.Direct => "direct",
         UpdateProxyMode.Custom => "custom",
         _ => "system"
+    };
+
+    /// <summary>认不出、缺项都回"自动回退"——那是没被人动过、也最可能救回一次检查的那一档。</summary>
+    private static UpdateSourceMode SourceModeOf(JsonElement root)
+    {
+        var text = Text(root, "update_source").Trim().ToLowerInvariant();
+        return text switch
+        {
+            "direct" => UpdateSourceMode.Direct,
+            "custom" => UpdateSourceMode.Custom,
+            _ => UpdateSourceMode.Auto
+        };
+    }
+
+    private static string SourceKey(UpdateSourceMode mode) => mode switch
+    {
+        UpdateSourceMode.Direct => "direct",
+        UpdateSourceMode.Custom => "custom",
+        _ => "auto"
     };
 
     private static string Text(JsonElement root, string name) =>

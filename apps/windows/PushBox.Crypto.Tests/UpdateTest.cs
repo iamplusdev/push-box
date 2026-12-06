@@ -164,6 +164,82 @@ public sealed class UpdateTest : IDisposable
         Assert.Equal(3, SettingsModel.ProxyLabels.Count);
     }
 
+    // ---- 更新源（直连 / 自动回退 / 自定义前缀） ---------------------------------------------------------
+
+    [Fact]
+    public void AutoSourceTriesDirectFirstThenBuiltInMirrors()
+    {
+        var asset = "https://github.com/iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe";
+        Assert.Equal(new[] { asset, "https://gh-proxy.com/" + asset, "https://ghfast.top/" + asset },
+            new UpdateSource(UpdateSourceMode.Auto).UrlsFor(asset));
+
+        // 检查那条是 api.github.com：ghfast 不转发 api，不该白试一次
+        var api = UpdateClient.ReleasesUrl;
+        Assert.Equal(new[] { api, "https://gh-proxy.com/" + api },
+            new UpdateSource(UpdateSourceMode.Auto).UrlsFor(api));
+    }
+
+    [Fact]
+    public void DirectAndCustomSourcesAreExplicit()
+    {
+        var url = "https://github.com/a/b/setup.exe";
+        Assert.Equal(new[] { url }, new UpdateSource(UpdateSourceMode.Direct).UrlsFor(url));
+
+        // 只填域名也行，斜杠会补齐
+        Assert.Equal(new[] { "https://gh-proxy.com/" + url },
+            new UpdateSource(UpdateSourceMode.Custom, " gh-proxy.com ").UrlsFor(url));
+
+        // 填歪了（把端口当主机）就退回自动回退，而不是拼出一个指向陌生主机的地址
+        Assert.Equal(new UpdateSource(UpdateSourceMode.Auto).UrlsFor(url),
+            new UpdateSource(UpdateSourceMode.Custom, "7890").UrlsFor(url));
+    }
+
+    [Fact]
+    public void TheSourceDropdownIndexAndTheModeMapBothWays()
+    {
+        foreach (var mode in new[] { UpdateSourceMode.Auto, UpdateSourceMode.Direct, UpdateSourceMode.Custom })
+            Assert.Equal(mode, SettingsModel.SourceModeOf(SettingsModel.SourceModeIndexOf(mode)));
+
+        Assert.Equal(UpdateSourceMode.Auto, SettingsModel.SourceModeOf(-1));
+        Assert.Equal(3, SettingsModel.SourceLabels.Count);
+    }
+
+    [Fact]
+    public async Task TheCheckFallsBackToAMirrorWhenGitHubIsUnreachable()
+    {
+        var handler = new FakeHandler(request =>
+        {
+            var uri = request.Message.RequestUri!;
+            if (uri.Host == "api.github.com") throw new HttpRequestException("连不上");
+            return Support.Reply(HttpStatusCode.OK, ReleasesJson);
+        });
+        var client = new UpdateClient(new HttpClient(handler));
+
+        var latest = await client.CheckLatestAsync(new ProxyChoice(UpdateProxyMode.Direct),
+            new UpdateSource(UpdateSourceMode.Auto));
+
+        Assert.Equal("9.9.9", latest.Version);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal("api.github.com", handler.Requests[0].Message.RequestUri!.Host);
+        Assert.Equal("gh-proxy.com", handler.Requests[1].Message.RequestUri!.Host);
+    }
+
+    [Fact]
+    public async Task TheCheckStopsAtTheFirstSourceThatWorks()
+    {
+        var handler = new FakeHandler(_ => Support.Reply(HttpStatusCode.OK, ReleasesJson));
+        var client = new UpdateClient(new HttpClient(handler));
+
+        await client.CheckLatestAsync(null, new UpdateSource(UpdateSourceMode.Auto));
+
+        // 直连就成，不该为了"备份"再打两次镜像
+        Assert.Single(handler.Requests);
+    }
+
+    private const string ReleasesJson = """
+        [{"tag_name":"windows-v9.9.9","body":"notes","assets":[{"name":"PushBox-Setup-9.9.9-win-x64.exe","browser_download_url":"https://github.com/iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe","size":123456}]}]
+        """;
+
     // ---- 落盘 -----------------------------------------------------------------------------------------
 
     [Fact]
@@ -218,6 +294,30 @@ public sealed class UpdateTest : IDisposable
             client.DownloadAsync("https://example.invalid/setup.exe", Path.Combine(_dir, "x.exe"), null));
 
         Assert.Contains("HTTP 404", error.Message);
+    }
+
+    [Fact]
+    public async Task TheDownloadFallsBackToAMirrorWhenDirectFails()
+    {
+        var bytes = new byte[64_000];
+        var calls = new List<string>();
+        var client = new UpdateClient(downloadClient: _ => new HttpClient(new FakeHandler(request =>
+        {
+            var host = request.Message.RequestUri!.Host;
+            calls.Add(host);
+            // 直连 GitHub 连不上；镜像拿得到同一个包
+            if (host == "github.com") throw new HttpRequestException("连不上");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        })));
+        var dest = Path.Combine(_dir, "PushBox-Setup-9.9.9-win-x64.exe");
+
+        await client.DownloadAsync(
+            "https://github.com/iamplusdev/push-box/releases/download/v/PushBox-Setup-9.9.9-win-x64.exe",
+            dest, null, null, new UpdateSource(UpdateSourceMode.Auto));
+
+        Assert.Equal(new[] { "github.com", "gh-proxy.com" }, calls);
+        Assert.True(File.Exists(dest));
+        Assert.False(File.Exists(dest + ".tmp"));
     }
 
     // ---- 确认框上的那一格 ------------------------------------------------------------------------------

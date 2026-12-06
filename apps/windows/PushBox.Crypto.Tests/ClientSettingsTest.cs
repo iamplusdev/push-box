@@ -201,6 +201,26 @@ public sealed class ClientSettingsTest : IDisposable
         Assert.Equal(UpdateProxyMode.System, ClientSettings.Load(_dir).UpdateProxy);
     }
 
+    /// <summary>镜像那一档同样是机器的属性：这台机器直连不通 GitHub，下次升级还得走同一个前缀。
+    /// 缺项或拼错回"自动回退"——那是没被动过、也最可能救回一次检查的那一档。</summary>
+    [Fact]
+    public void TheUpdateSourceSurvivesARoundTrip()
+    {
+        new ClientSettings
+        {
+            UpdateSource = UpdateSourceMode.Custom,
+            UpdateSourcePrefix = "gh-proxy.com"
+        }.Save(_dir);
+
+        var loaded = ClientSettings.Load(_dir);
+        Assert.Equal(UpdateSourceMode.Custom, loaded.UpdateSource);
+        Assert.Equal("gh-proxy.com", loaded.UpdateSourcePrefix);
+
+        Assert.Equal(UpdateSourceMode.Auto, ClientSettings.Defaults.UpdateSource);
+        File.WriteAllText(ClientSettings.FilePathIn(_dir), "{\"update_source\":\"ftp\"}");
+        Assert.Equal(UpdateSourceMode.Auto, ClientSettings.Load(_dir).UpdateSource);
+    }
+
     [Fact]
     public void SavingCreatesTheDirectoryWhenItIsNotThereYet()
     {

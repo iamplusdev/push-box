@@ -91,8 +91,8 @@ public sealed partial class UpdatePromptWindow : Window
     {
         // Progress<T> 把回调排回 UI 线程；meter 已经按 200ms 掐过，一秒最多几次，不会挤住消息泵
         var progress = new Progress<DownloadTick>(tick => StatusText(UpdateModel.ProgressLine(tick)));
-        var proxy = new ProxyChoice(_settings.UpdateProxy, _settings.UpdateProxyAddress);
-        var done = await _update.DownloadAsync(_latest, progress, proxy, _lifetime.Token);
+        // 代理与下载源都取设置里那一份：源给的是自动回退时，直连失败会自己换镜像，不必关窗再点
+        var done = await _update.DownloadAsync(_latest, _settings, progress, _lifetime.Token);
         if (!done.Ok)
         {
             EndAttempt("重试下载");
