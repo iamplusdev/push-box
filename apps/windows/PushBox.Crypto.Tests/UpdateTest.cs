@@ -246,25 +246,6 @@ public sealed class UpdateTest : IDisposable
     }
 
     [Fact]
-    public void TheSourceDropdownIndexAndTheModeMapBothWays()
-    {
-        foreach (var mode in new[] { SettingsModel.UpdateSourceMode.Auto,
-                     SettingsModel.UpdateSourceMode.Direct, SettingsModel.UpdateSourceMode.Custom })
-            Assert.Equal(mode, SettingsModel.SourceModeOf(SettingsModel.SourceModeIndexOf(mode)));
-
-        Assert.Equal(SettingsModel.UpdateSourceMode.Auto, SettingsModel.SourceModeOf(-1));
-        Assert.Equal(3, SettingsModel.SourceLabels.Count);
-
-        Assert.Equal(SettingsModel.UpdateSourceMode.Direct,
-            SettingsModel.SourceModeOf(new ClientSettings { UpdateMirrors = UpdateMirrors.DirectOnlyDefaults }));
-        Assert.Equal(SettingsModel.UpdateSourceMode.Custom, SettingsModel.SourceModeOf(new ClientSettings
-        {
-            UpdateDirect = false,
-            UpdateMirrors = new[] { UpdateMirror.Custom("gh-proxy.com") }
-        }));
-    }
-
-    [Fact]
     public async Task TheCheckFallsBackToAMirrorWhenGitHubIsUnreachable()
     {
         var handler = new FakeHandler(request =>

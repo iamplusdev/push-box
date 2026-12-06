@@ -9,6 +9,29 @@
 
 ---
 
+## 未发布 —— 更新镜像：两端内置六条、并发测速选最快、列表可增删改（2026-12-06）
+
+> 起点：没有代理软件时直连 GitHub 常常连不上，用户给出一组加速镜像（ghfast.top / gh-proxy.com / bgithub.xyz / gitclone.com / ghproxy.net / github.akams.cn），要求两端内置、测速后自动选最快、全失败给明确提示，而且列表要能自己增删改。
+> 口径先定死：镜像一律用模板表达，`{url}` 占位整条原始地址、`{path}` 替换 `github.com/` 之后的部分，不做"随便拼域名"；六条全部内置，gitclone.com（只支持 git clone）与 github.akams.cn（目录页）默认禁用；每次检查/下载前并发探测所有可用源头，最快且可用的胜出，结果缓存 1 小时。
+
+### 改了什么
+
+1. **Windows 内核**：新增 `UpdateMirror` / `UpdateSources` / `SourceProbe` 模型，设置改存"直连开关 + 镜像表 JSON"，旧 `update_source` 读盘时一次性翻译成新表、下次保存抹掉旧键。`UpdateClient` 的检查与下载改为并发测速：检查只探能查 releases 接口的源头，下载探全部启用源头；缓存命中先试，失败再全量重试；全败时抛出"更新检查失败/下载探测失败：直连与 N 个镜像都没能……（最后：名字：原因）"。
+2. **Windows 设置页**：关于页的"下载源"下拉换成「允许直连 GitHub」开关 + 镜像列表；每行显示启用状态、模板与测速结果（检查 xxx ms / 下载 xxx ms / 失败原因），行内编辑名称与模板、删行、测速、恢复默认。改代理或改任何镜像都清空旧测速结果。
+3. **Android 内核**：`UpdateMirrors.kt` 同款模型与模板校验；身份存储改用 `update_direct` + `update_mirrors` 两个键，旧 `update_source` / `update_source_prefix` 读时迁移、存时移除。`UpdateApi.check/download` 用 `coroutineScope + async` 并发探测，64 KB Range 测速、10 秒超时、1 小时内存缓存，失败汇总句与 Windows 同句式。
+4. **Android 设置页**：关于页更新网络改为开关 + 镜像表 + 行内编辑器（名称、模板实时校验、带 `{path}` 的模板强制不勾「兼查更新接口」）+ 测速 / 恢复默认；`SettingsViewModel` 用代号拦住过期探测结果，配置一动旧结果即作废。
+5. **文档与一致性**：用户手册两端"更新网络"段落按新界面重写；设计方案 D32 补镜像与测速口径；删掉 Windows 遗留的三档下拉映射（`UpdateSourceMode` 及其用例），代理改动也清空测速结果，与 Android 对齐。
+
+### 用例与验证
+
+- Windows `dotnet test` **739/739**（比上轮少 1 条，删的是旧下拉映射的用例）。
+- Android JVM **104/104**，新增两组合成用例：`UpdateMirrorsTest`（模板展开、校验、旧设置迁移、JSON 往返）与 `UpdateApiSourcesTest`（本地 HttpServer 验"最快源胜出""坏源回退""全败汇总句""下载回退""测速标记"）。
+- Android instrumented（Pixel_4_XL）：`UpdateMirrorsUiTest` 4 条——内置清单与状态字、添加镜像、非法模板禁用保存、删除后恢复默认。
+- 全量 instrumented 24 条另跑了一遍，3 条失败与本轮无关：`cancelConversationLeavesOtherSendersAlone`（撤销通知的 300ms 等待在这台模拟器上不够，单跑仍失败）与 `SyncEngineAvatarTest` 两条（Android 10 的 SQLite 3.22 不支持生产 SQL 里的 `ON CONFLICT … DO UPDATE`，意味着 API 26–29 真机同样会炸，是既有的兼容缺陷，另开一轮修）。
+- 未做的验证：Windows 设置窗没有真人点过（只有 WPF 单元测试断言控件与行文字）；Android 没走完整个 App（"关于"入口需要已注册身份，本机没有可用服务器）；两端「测速」按钮都没在真机点过——它会打真实网络，逻辑由本地 HttpServer 用例覆盖。
+
+---
+
 ## 未发布 —— Windows 界面打磨八条（2026-12-01）
 
 > 对 Windows 端整体 UI 提了一轮意见，这一轮做其中八条（第 2/10 条落在同一处设置页改动里，所以下面是七条改动）：

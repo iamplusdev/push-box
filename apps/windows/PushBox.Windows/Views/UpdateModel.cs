@@ -65,7 +65,7 @@ public sealed class UpdateModel
     }
 
     /// <summary>拉最新 release，比对本机版本，产出界面要显示的那一句。检查失败翻成 Outcome.Bad。
-    /// 检查也按设置里那一档代理与源走——没有代理时，自动回退会依次试内置镜像。</summary>
+    /// 检查也按设置里的代理与源走——直连与启用的镜像并发测速，最快且可用的胜出。</summary>
     public async Task<Outcome<UpdateInfo>> CheckAsync(ClientSettings settings, CancellationToken ct = default)
     {
         try

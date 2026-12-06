@@ -763,7 +763,10 @@ public partial class SettingsWindow : Window
     private void OnUpdateProxyChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updateNetworkLoading) return;
-        Update(_settings with { UpdateProxy = SettingsModel.ProxyModeOf(UpdateProxyBox.SelectedIndex) });
+        var mode = SettingsModel.ProxyModeOf(UpdateProxyBox.SelectedIndex);
+        if (mode == _settings.UpdateProxy) return;
+        ClearProbeResults();
+        Update(_settings with { UpdateProxy = mode });
     }
 
     private void OnUpdateProxyAddressEdited(object sender, RoutedEventArgs e)
@@ -771,6 +774,7 @@ public partial class SettingsWindow : Window
         if (_updateNetworkLoading) return;
         var address = UpdateProxyAddress.Text.Trim();
         if (address == _settings.UpdateProxyAddress) return;
+        ClearProbeResults();
         Update(_settings with { UpdateProxyAddress = address });
     }
 

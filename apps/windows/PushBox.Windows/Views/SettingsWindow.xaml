@@ -608,7 +608,7 @@
                                Foreground="{DynamicResource Fg.Secondary}" />
 
                     <!-- 更新网络：只作用于这扇应用自己的更新流量（检查 + 下载），不碰消息连接。
-                         没有代理软件时直连 GitHub 常常连不上，所以默认给"自动回退"：先直连，失败再试内置镜像 -->
+                         直连与启用的镜像在检查/下载前并发测速，最快且可用的一条胜出，结果缓存一小时 -->
                     <TextBlock Text="更新网络" Style="{DynamicResource Text.Small}" Margin="0,14,0,0"
                                Foreground="{DynamicResource Fg.Primary}" />
                     <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
