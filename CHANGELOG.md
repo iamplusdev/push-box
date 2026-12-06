@@ -27,7 +27,7 @@
 - Windows `dotnet test` **739/739**（比上轮少 1 条，删的是旧下拉映射的用例）。
 - Android JVM **104/104**，新增两组合成用例：`UpdateMirrorsTest`（模板展开、校验、旧设置迁移、JSON 往返）与 `UpdateApiSourcesTest`（本地 HttpServer 验"最快源胜出""坏源回退""全败汇总句""下载回退""测速标记"）。
 - Android instrumented（Pixel_4_XL）：`UpdateMirrorsUiTest` 4 条——内置清单与状态字、添加镜像、非法模板禁用保存、删除后恢复默认。
-- 全量 instrumented 24 条另跑了一遍，3 条失败与本轮无关：`cancelConversationLeavesOtherSendersAlone`（撤销通知的 300ms 等待在这台模拟器上不够，单跑仍失败）与 `SyncEngineAvatarTest` 两条（Android 10 的 SQLite 3.22 不支持生产 SQL 里的 `ON CONFLICT … DO UPDATE`，意味着 API 26–29 真机同样会炸，是既有的兼容缺陷，另开一轮修）。
+- 全量 instrumented **27/27**（24 条既有 + 3 条新增）。跑全量时暴露并当场修掉两个既有问题：会话落库的 `ON CONFLICT … DO UPDATE` 在 Android 8–10 的 SQLite 上根本编不过（API 26–29 真机收消息即崩），改成事务内「先 UPDATE、0 行命中再 INSERT OR IGNORE」，新增 `ConversationBumpTest` 3 条守住与原 UPSERT 的等价语义；`cancelConversationLeavesOtherSendersAlone` 的 300ms 定长等待改成轮询至多 3 秒。
 - 未做的验证：Windows 设置窗没有真人点过（只有 WPF 单元测试断言控件与行文字）；Android 没走完整个 App（"关于"入口需要已注册身份，本机没有可用服务器）；两端「测速」按钮都没在真机点过——它会打真实网络，逻辑由本地 HttpServer 用例覆盖。
 
 ---
