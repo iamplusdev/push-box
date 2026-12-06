@@ -580,11 +580,14 @@ internal fun ChannelCapacityDialog(identity: Identity, channel: PushBoxApi.Chann
     onDismiss: () -> Unit) {
     val context = LocalContext.current
     val app = App.get(context)
-    val report by produceState<PushBoxApi.Capacity?>(initialValue = null, channel) {
+    var attempt by remember { mutableIntStateOf(0) }
+    // 失败必须退出"统计中…"：原实现 getOrNull() 吞错，失败和加载中在界面上长得一模一样
+    val report by produceState<Result<PushBoxApi.Capacity>?>(initialValue = null, channel, attempt) {
+        value = null
         value = withContext(Dispatchers.IO) {
             runCatching {
                 PushBoxApi(identity.baseUrl, app.http).channelCapacity(identity, channel.channelNo)
-            }.getOrNull()
+            }
         }
     }
     AlertDialog(
@@ -592,14 +595,26 @@ internal fun ChannelCapacityDialog(identity: Identity, channel: PushBoxApi.Chann
         title = { Text(stringResource(R.string.channel_capacity)) },
         text = {
             val r = report
-            if (r == null) Text(stringResource(R.string.channel_capacity_loading))
-            else Text(stringResource(R.string.channel_capacity_body,
-                r.totalMessages, humanBytes(context, r.totalTextBytes), r.totalImages,
-                humanBytes(context, r.totalImageBytes),
-                if (r.earliestMsgAt > 0) dateTimeLabel(r.earliestMsgAt) else "—"))
+            when {
+                r == null -> Text(stringResource(R.string.channel_capacity_loading))
+                r.isSuccess -> {
+                    val c = r.getOrThrow()
+                    Text(stringResource(R.string.channel_capacity_body,
+                        c.totalMessages, humanBytes(context, c.totalTextBytes), c.totalImages,
+                        humanBytes(context, c.totalImageBytes),
+                        if (c.earliestMsgAt > 0) dateTimeLabel(c.earliestMsgAt) else "—"))
+                }
+                else -> Text(stringResource(R.string.channel_capacity_failed))
+            }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.confirm_ok)) }
+        },
+        dismissButton = {
+            // 失败时给一条重试路径，不用关掉再开一遍
+            if (report?.isFailure == true) {
+                TextButton(onClick = { attempt++ }) { Text(stringResource(R.string.channel_capacity_retry)) }
+            }
         })
 }
 

@@ -392,6 +392,8 @@
     <string name="channel_g_hint_zero">填 0 表示沿用服务端默认值</string>
     <string name="channel_capacity">容量报表</string>
     <string name="channel_capacity_loading">统计中…</string>
+    <string name="channel_capacity_failed">容量统计失败，请稍后再试</string>
+    <string name="channel_capacity_retry">重试</string>
     <string name="channel_capacity_body">消息 %1$d 条 / 正文 %2$s；图片 %3$d 张 / %4$s；最早一条 %5$s</string>
     <string name="size_unit_gb">%1$.1f GB</string>
     <string name="size_unit_mb">%1$.1f MB</string>
