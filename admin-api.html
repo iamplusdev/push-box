@@ -164,7 +164,7 @@ TOKEN=$(curl -sS -X POST "$BASE/api/v1/admin/login" \
       <tr><td><span class="tag del">DELETE</span> <code>/channels/{channelNo}</code></td><td>软归档，不是真删</td><td><code>archived_at</code></td></tr>
       <tr><td><span class="tag get">GET</span> <code>/devices</code></td><td>所有 Space 的设备</td><td><code>devices[]</code></td></tr>
       <tr><td><span class="tag del">DELETE</span> <code>/devices/{deviceId}</code></td><td>吊销设备</td><td><code>device_id</code></td></tr>
-      <tr><td><span class="tag get">GET</span> <code>/messages</code></td><td>跨 Space 消息搜索，只读</td><td><code>count</code>、<code>messages[]</code></td></tr>
+      <tr><td><span class="tag get">GET</span> <code>/messages</code></td><td>跨 Space 按时间窗口浏览或关键词检索，只读</td><td><code>count</code>、<code>messages[]</code></td></tr>
       <tr><td><span class="tag get">GET</span> <code>/overview</code></td><td>全局计数 + 近 14 天趋势</td><td><code>stats</code>、<code>trend[]</code></td></tr>
       <tr><td><span class="tag get">GET</span> <code>/scheduled-tasks</code></td><td>所有任务，不含正文</td><td><code>tasks[]</code></td></tr>
       <tr><td><span class="tag get">GET</span> <code>/scheduled-tasks/{taskId}</code></td><td>单条详情，含正文与图片</td><td><code>task</code></td></tr>
@@ -275,29 +275,32 @@ curl -sS -X DELETE "$BASE/api/v1/admin/devices/01J8ZK3Q7M2XW4V9HTNBSFY6PD" \
   </ul>
 
   <h2 id="messages">消息搜索</h2>
-  <p>只读，跨 Space。路径就是 <code>/messages</code>，没有 <code>/search</code> 那一段。</p>
+  <p>只读，跨 Space。路径就是 <code>/messages</code>，没有 <code>/search</code> 那一段。两种用法：带 <code>q</code> 走关键词检索；不带 <code>q</code> 时按 <code>[since, until)</code> 浏览，此时两个时间都必须给。</p>
   <pre class="code" data-code="bash"><code>curl -sS -G "$BASE/api/v1/admin/messages" \
   -H "Authorization: Bearer $TOKEN" \
-  --data-urlencode 'q=构建失败' \
   --data-urlencode 'channel_no=12345678' \
   --data-urlencode 'type=markdown' \
   --data-urlencode 'since=1760000000000' \
+  --data-urlencode 'until=1760086400000' \
   --data-urlencode 'limit=200' | jq '.count, .messages[0]'</code></pre>
   <table>
     <thead><tr><th>查询参数</th><th>必填</th><th>说明</th></tr></thead>
     <tbody>
-      <tr><td><code>q</code></td><td><span class="tag req">必填</span></td><td>关键词，非空且不超过 100 个字符；命中正文、标题、摘要三者之一</td></tr>
+      <tr><td><code>q</code></td><td><span class="tag opt">可选</span></td><td>关键词，不超过 100 个字符；给了就按关键词检索，命中正文、标题、摘要三者之一</td></tr>
       <tr><td><code>channel_no</code></td><td><span class="tag opt">可选</span></td><td>精确频道号</td></tr>
       <tr><td><code>type</code></td><td><span class="tag opt">可选</span></td><td><code>text</code> / <code>markdown</code> / <code>link</code> / <code>file</code></td></tr>
-      <tr><td><code>since</code></td><td><span class="tag opt">可选，默认 0</span></td><td>epoch 毫秒下限，只回这之后的消息</td></tr>
+      <tr><td><code>since</code></td><td><span class="tag opt">时间浏览必填</span></td><td>epoch 毫秒下限（含）；不带 <code>q</code> 时必须大于 0</td></tr>
+      <tr><td><code>until</code></td><td><span class="tag opt">时间浏览必填</span></td><td>epoch 毫秒上限（不含），必须大于 <code>since</code></td></tr>
+      <tr><td><code>before</code></td><td><span class="tag opt">可选，默认 0</span></td><td><code>seq</code> 游标：只回 <code>seq</code> 严格小于它的更早消息；传上一页最后一条的 <code>seq</code> 继续翻</td></tr>
       <tr><td><code>limit</code></td><td><span class="tag opt">可选，默认 50</span></td><td>取值 1~200；传 500 按 200 执行</td></tr>
     </tbody>
   </table>
   <ul>
     <li><code>q</code> 的长度按<b>字符数</b>算，不是字节：101 个汉字会 400，60 个 emoji 不会。</li>
-    <li><code>q</code> 前后空白会被去掉，纯空白按"必填"处理，回 400 <code>hint:"q 不能为空"</code>；超长度回 <code>hint:"q 最长 100 字符"</code>。</li>
+    <li><code>q</code> 前后空白会被去掉，纯空白按"没给"处理；超长度回 <code>hint:"q 最长 100 字符"</code>。</li>
     <li><code>%</code>、<code>_</code>、<code>\</code> 是<b>字面量</b>，不会被当通配符：搜 <code>100%</code> 找的就是 100%。</li>
     <li><code>type</code> 是查询参数名，响应里对应字段叫 <code>msg_type</code>，照这个写。</li>
+    <li>翻页按 <code>seq</code> 严格递减，不拿 <code>created_at</code> 做边界：同一毫秒进来的多条消息也不会被漏掉或重复。</li>
   </ul>
   <p>响应是 <code>{ok, count, messages}</code>，按 <code>seq</code> 倒序（新→旧）。下面这份样本有 14 个键，但别按固定键数写解析——没值的键整个不出现，一条没填标题的消息只有 13 个键。</p>
   <pre class="code" data-code="json"><code>{

@@ -124,7 +124,7 @@
   <div class="grid c3">
     <div class="card"><b>图文同帧</b><p>外链图片由服务端抓取、转存，在合并窗口（默认 3s）内把图文并进同一条消息帧下发。</p></div>
     <div class="card"><b>多端同时 + 已读同步</b><p>同一条消息给每台在线设备各封一份信封，手机与 PC 几乎同一秒到账。游标只增不减，一端已读不会把另一端的红点点亮回去。</p></div>
-    <div class="card"><b>全文搜索</b><p>MySQL ngram 全文索引加客户端本地索引两段合并，输入即查，命中可定位到那一条消息。</p></div>
+    <div class="card"><b>按日期回看</b><p>两端会话都按发送日期翻历史，选一天就只看那一天，定位到具体日期而不是一条条往上滚；服务端另保留 <code>GET /api/v1/search</code>（MySQL ngram），供自建工具做关键词检索。</p></div>
     <div class="card"><b>频道治理</b><p>按频道限级别、图片数、正文长度、频率与配额，支持白名单发送者。每台设备还能只接收自己接入的频道。</p></div>
     <div class="card"><b>断线不丢</b><p>重连带 <code>since_seq</code>，服务端按游标循环补拉，追平才回 <code>resume_ok</code>；落后过多改走 REST 全量拉。</p></div>
     <div class="card"><b>换机找回</b><p>一个恢复码加入同一个 Space 并回放全部历史。恢复码可随时轮换，旧码立即失效。</p></div>
