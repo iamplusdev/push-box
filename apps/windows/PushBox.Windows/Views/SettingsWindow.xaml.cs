@@ -65,6 +65,17 @@ public partial class SettingsWindow : Window
     /// <summary>回填更新网络（代理/源）时同理：读出来的状态不是一次用户改动。</summary>
     private bool _updateNetworkLoading;
 
+    /// <summary>最近一次测速的结果，按源 id 存；改表、换直连开关或编辑后清空，避免旧数字挂在新配置上。</summary>
+    private Dictionary<string, SourceProbe> _probeResults = new(StringComparer.Ordinal);
+
+    private bool _probing;
+
+    /// <summary>重建镜像列表/勾选直连时压掉 SelectionChanged，避免把回填当成用户选中。</summary>
+    private bool _mirrorLoading;
+
+    /// <summary>正在编辑（或新增）的那一条；保存/取消后清掉。</summary>
+    private string? _editingMirrorId;
+
     /// <summary>一次只让一个写操作在飞：治理页那堆按钮点两下就是两次 PUT，服务端会按后到那条落库。</summary>
     private bool _busy;
 
@@ -87,7 +98,6 @@ public partial class SettingsWindow : Window
         // 下拉的项先于回填挂上：SelectedIndex 落在没有 ItemsSource 的空列表上会被压回 -1
         ThemeBox.ItemsSource = SettingsModel.ThemeLabels;
         UpdateProxyBox.ItemsSource = SettingsModel.ProxyLabels;
-        UpdateSourceBox.ItemsSource = SettingsModel.SourceLabels;
         LogPathText.Text = AppLog.DirectoryFor();
         ApplyToControls();
         AboutVersion.Text = "版本 " + UpdateClient.CurrentVersion();
@@ -630,12 +640,10 @@ public partial class SettingsWindow : Window
         var customProxy = _settings.UpdateProxy == UpdateProxyMode.Custom;
         UpdateProxyAddress.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
         UpdateProxyHint.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
-        var sourceMode = SettingsModel.SourceModeOf(_settings);
-        UpdateSourceBox.SelectedIndex = SettingsModel.SourceModeIndexOf(sourceMode);
-        UpdateSourcePrefix.Text = SettingsModel.CustomPrefixOf(_settings);
-        var customSource = sourceMode == SettingsModel.UpdateSourceMode.Custom;
-        UpdateSourcePrefix.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
-        UpdateSourceHint.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
+        _mirrorLoading = true;
+        UpdateDirectOn.IsChecked = _settings.UpdateDirect;
+        _mirrorLoading = false;
+        RenderMirrors();
         _updateNetworkLoading = false;
     }
 
@@ -766,31 +774,251 @@ public partial class SettingsWindow : Window
         Update(_settings with { UpdateProxyAddress = address });
     }
 
-    private void OnUpdateSourceChanged(object sender, SelectionChangedEventArgs e)
+    private void OnToggleUpdateDirect(object sender, RoutedEventArgs e)
     {
         if (_updateNetworkLoading) return;
-        var mode = SettingsModel.SourceModeOf(UpdateSourceBox.SelectedIndex);
-        var next = SettingsModel.ApplySourceMode(_settings, mode);
-        Update(next);
-
-        // 换到自定义时把 gh-proxy（或现有那条）摆进前缀框；换走时一起收起来
-        UpdateSourcePrefix.Text = SettingsModel.CustomPrefixOf(next);
-        var custom = mode == SettingsModel.UpdateSourceMode.Custom;
-        UpdateSourcePrefix.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-        UpdateSourceHint.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        ClearProbeResults();
+        Update(_settings with { UpdateDirect = UpdateDirectOn.IsChecked == true });
     }
 
-    private void OnUpdateSourcePrefixEdited(object sender, RoutedEventArgs e)
+    private void ClearProbeResults()
     {
-        if (_updateNetworkLoading) return;
-        var prefix = UpdateSourcePrefix.Text.Trim();
-        if (prefix == SettingsModel.CustomPrefixOf(_settings)) return;
-        Update(SettingsModel.WithCustomPrefix(_settings, prefix));
+        _probeResults.Clear();
+        MirrorSpeedStatus.Text = "配置已变，可重新测速。";
+    }
+
+    /// <summary>按当前设置重建镜像列表；能保留的选中项按 id 找回来，测速结果只是换一行字，不换控件。</summary>
+    private void RenderMirrors(string? selectedId = null)
+    {
+        var wanted = selectedId ?? (MirrorList.SelectedItem as MirrorRow)?.Mirror.Id;
+        var rows = _settings.UpdateMirrors
+            .Select(m => new MirrorRow(m, StatusOf(m)))
+            .ToArray();
+
+        _mirrorLoading = true;
+        MirrorList.ItemsSource = rows;
+        MirrorList.SelectedItem = wanted == null ? null : rows.FirstOrDefault(r => r.Mirror.Id == wanted);
+        _mirrorLoading = false;
+
+        UpdateDirectStatus.Text = DirectStatusOf();
+    }
+
+    private string StatusOf(UpdateMirror mirror)
+    {
+        if (!mirror.Enabled) return mirror.Note.Length > 0 ? $"未启用 · {mirror.Note}" : "未启用";
+        if (_probing) return "测速中…";
+        return _probeResults.TryGetValue(mirror.Id, out var probe) ? ProbeLine(probe) : "未测速";
+    }
+
+    private string DirectStatusOf()
+    {
+        if (!_settings.UpdateDirect) return "未启用";
+        if (_probing) return "测速中…";
+        return _probeResults.TryGetValue("direct", out var probe) ? ProbeLine(probe) : "未测速";
+    }
+
+    private static string ProbeLine(SourceProbe probe)
+    {
+        var api = !probe.ApiSupported ? "不查接口"
+            : probe.ApiOk ? $"检查 {probe.ApiMillis} ms"
+            : $"检查失败：{Shorten(probe.ApiError)}";
+        var asset = probe.AssetOk ? $"下载 {probe.AssetMillis} ms"
+            : $"下载失败：{Shorten(probe.AssetError)}";
+        return api + " · " + asset;
+    }
+
+    private static string Shorten(string text)
+    {
+        var value = (text ?? "").Trim();
+        return value.Length <= 48 ? value : value[..47] + "…";
+    }
+
+    private void OnMirrorSelected(object sender, SelectionChangedEventArgs e)
+    {
+        if (_mirrorLoading) return;
+        if (MirrorList.SelectedItem is MirrorRow row) LoadMirrorEditor(row.Mirror);
+    }
+
+    private void OnMirrorEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_mirrorLoading) return;
+        if ((sender as FrameworkElement)?.DataContext is not MirrorRow row) return;
+        var enabled = (sender as CheckBox)?.IsChecked == true;
+        if (enabled == row.Mirror.Enabled) return;
+
+        ClearProbeResults();
+        var next = _settings.UpdateMirrors
+            .Select(m => m.Id == row.Mirror.Id ? m with { Enabled = enabled } : m)
+            .ToArray();
+        Update(_settings with { UpdateMirrors = next });
+        RenderMirrors(row.Mirror.Id);
+    }
+
+    private void LoadMirrorEditor(UpdateMirror mirror)
+    {
+        _editingMirrorId = mirror.Id;
+        MirrorEditorTitle.Text = "编辑镜像";
+        MirrorNameBox.Text = mirror.Name;
+        MirrorTemplateBox.Text = mirror.Template;
+
+        var path = mirror.Template.Contains(UpdateMirror.PathToken, StringComparison.Ordinal);
+        MirrorApiOn.IsEnabled = !path;
+        MirrorApiOn.IsChecked = mirror.ForApi && !path;
+        MirrorEditorHint.Visibility = Visibility.Collapsed;
+        MirrorEditor.Visibility = Visibility.Visible;
+    }
+
+    private void OnAddMirror(object sender, RoutedEventArgs e)
+    {
+        _editingMirrorId = "custom-" + Guid.NewGuid().ToString("N")[..8];
+        _mirrorLoading = true;
+        MirrorList.SelectedItem = null;
+        _mirrorLoading = false;
+
+        MirrorEditorTitle.Text = "添加镜像";
+        MirrorNameBox.Text = "";
+        MirrorTemplateBox.Text = "https://";
+        MirrorApiOn.IsEnabled = true;
+        MirrorApiOn.IsChecked = true;
+        MirrorEditorHint.Visibility = Visibility.Collapsed;
+        MirrorEditor.Visibility = Visibility.Visible;
+        MirrorNameBox.Focus();
+    }
+
+    private void OnMirrorTemplateChanged(object sender, TextChangedEventArgs e)
+    {
+        var path = MirrorTemplateBox.Text.Contains(UpdateMirror.PathToken, StringComparison.Ordinal);
+        MirrorApiOn.IsEnabled = !path;
+        if (path) MirrorApiOn.IsChecked = false;
+    }
+
+    private void OnSaveMirror(object sender, RoutedEventArgs e)
+    {
+        if (_editingMirrorId is null) return;
+        var template = MirrorTemplateBox.Text.Trim();
+        var forApi = MirrorApiOn.IsChecked == true;
+        if (!UpdateMirror.IsValidTemplate(template, forApi, out var error))
+        {
+            MirrorEditorHint.Text = error;
+            MirrorEditorHint.Visibility = Visibility.Visible;
+            return;
+        }
+
+        var id = _editingMirrorId;
+        var existing = _settings.UpdateMirrors.FirstOrDefault(m => m.Id == id);
+        var name = MirrorNameBox.Text.Trim();
+        if (name.Length == 0) name = DefaultMirrorName(template);
+        // 编辑内置的停用项并保存后，旧的"为什么停用"可能已经不成立，别把说明留在新模板上
+        var mirror = new UpdateMirror(id, name, template, forApi, existing?.Enabled ?? true);
+
+        var next = existing == null
+            ? _settings.UpdateMirrors.Append(mirror).ToArray()
+            : _settings.UpdateMirrors.Select(m => m.Id == id ? mirror : m).ToArray();
+
+        ClearProbeResults();
+        Update(_settings with { UpdateMirrors = next });
+        MirrorEditor.Visibility = Visibility.Collapsed;
+        MirrorEditorHint.Visibility = Visibility.Collapsed;
+        _editingMirrorId = null;
+        RenderMirrors(id);
+    }
+
+    private static string DefaultMirrorName(string template)
+    {
+        var sample = template.Replace(UpdateMirror.UrlToken, "x", StringComparison.Ordinal)
+            .Replace(UpdateMirror.PathToken, "x", StringComparison.Ordinal);
+        return Uri.TryCreate(sample, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri.Host
+            : "镜像";
+    }
+
+    private void OnCancelMirror(object sender, RoutedEventArgs e)
+    {
+        _editingMirrorId = null;
+        MirrorEditor.Visibility = Visibility.Collapsed;
+        MirrorEditorHint.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnEditMirror(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not MirrorRow row) return;
+        var item = MirrorList.Items.Cast<MirrorRow>().FirstOrDefault(r => r.Mirror.Id == row.Mirror.Id);
+        if (item != null)
+        {
+            _mirrorLoading = true;
+            MirrorList.SelectedItem = item;
+            _mirrorLoading = false;
+        }
+
+        LoadMirrorEditor(row.Mirror);
+    }
+
+    private void OnDeleteMirror(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not MirrorRow row) return;
+        var next = _settings.UpdateMirrors.Where(m => m.Id != row.Mirror.Id).ToArray();
+        ClearProbeResults();
+        if (_editingMirrorId == row.Mirror.Id)
+        {
+            _editingMirrorId = null;
+            MirrorEditor.Visibility = Visibility.Collapsed;
+        }
+
+        Update(_settings with { UpdateMirrors = next });
+        RenderMirrors();
+    }
+
+    private void OnResetMirrors(object sender, RoutedEventArgs e)
+    {
+        ClearProbeResults();
+        _editingMirrorId = null;
+        MirrorEditor.Visibility = Visibility.Collapsed;
+        MirrorEditorHint.Visibility = Visibility.Collapsed;
+        Update(_settings with { UpdateDirect = true, UpdateMirrors = UpdateMirrors.Defaults });
+        RenderMirrors();
+    }
+
+    private async void OnProbeMirrors(object sender, RoutedEventArgs e)
+    {
+        if (!_settings.UpdateDirect && _settings.UpdateMirrors.All(m => !m.Enabled))
+        {
+            MirrorSpeedStatus.Text = "没有启用的直连或镜像，先勾一条再测。";
+            return;
+        }
+
+        await Run(async () =>
+        {
+            _probing = true;
+            _probeResults.Clear();
+            RenderMirrors();
+            MirrorSpeedStatus.Text = "正在测检查与下载（最多二十来秒）…";
+            try
+            {
+                var assetUrl = _update.LastRelease?.InstallerUrl ?? UpdateClient.SampleAssetUrl;
+                var results = await _update.ProbeAsync(_settings, assetUrl);
+                _probeResults = results.ToDictionary(p => p.Id, StringComparer.Ordinal);
+                MirrorSpeedStatus.Text = $"测速完成（{DateTime.Now:HH:mm}）；下载探测只读前 64KB，结果仅作参考。";
+            }
+            finally
+            {
+                _probing = false;
+                RenderMirrors();
+            }
+        });
     }
 
     /// <summary>这一页的检查态：状态那句结论 + 出错那句话。下载进度与结果都在确认框里，不在这里。</summary>
     public string ProbeUpdateStatus => UpdateStatus.Text;
     public string ProbeUpdateHint => UpdateHint.Text;
+
+    /// <summary>镜像表那几格给用例看的读数；正常交互仍走控件事件。</summary>
+    public IReadOnlyList<string> ProbeMirrorNames =>
+        MirrorList.Items.OfType<MirrorRow>().Select(r => r.Name).ToArray();
+
+    public bool ProbeDirectEnabled => UpdateDirectOn.IsChecked == true;
+
+    public string ProbeMirrorStatus(string name) =>
+        MirrorList.Items.OfType<MirrorRow>().FirstOrDefault(r => r.Name == name)?.Status ?? "";
 
     // ---- 公共设施 ------------------------------------------------------------------------------------
 
@@ -846,4 +1074,16 @@ public partial class SettingsWindow : Window
         if (!Confirm("退出空间？", LogoutDetail)) return;
         _logout();
     }
+}
+
+/// <summary>镜像列表的一行：值来自设置，状态来自最近一次测速；列表重建就重新算一遍。</summary>
+public sealed record MirrorRow(UpdateMirror Mirror, string Status)
+{
+    public string Name => Mirror.Name;
+
+    public string Template => Mirror.Template;
+
+    public bool Enabled => Mirror.Enabled;
+
+    public string Note => Mirror.Note;
 }

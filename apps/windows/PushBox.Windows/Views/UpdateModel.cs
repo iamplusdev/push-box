@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -50,7 +51,12 @@ public sealed class UpdateModel
     public static UpdateSources SourcesOf(ClientSettings settings) =>
         new(settings.UpdateDirect, settings.UpdateMirrors);
 
-    /// <summary>安装包落哪儿：与库、媒体缓存同根（<c>%LOCALAPPDATA%\PushBox\updates</c>），私有、不进漫游配置。
+    /// <summary>设置页"测速"：按当前直连开关与镜像表，把检查与下载两条路各探一次。</summary>
+    public Task<IReadOnlyList<SourceProbe>> ProbeAsync(ClientSettings settings, string? assetUrl = null,
+        CancellationToken ct = default) =>
+        _client.ProbeAsync(SourcesOf(settings), ProxyOf(settings), assetUrl, ct);
+
+    /// <summary>安装包落哪儿：与库、媒体缓存同根（<c>%LOCALAPPDATA%\PushBox\updates</c>），私有、不进漫游配置。</summary>
     /// 用真实文件名而不改名——Inno 的卸载信息里带着它，装完这份留着还能重装。</summary>
     public static string InstallerPathOf(string assetName)
     {

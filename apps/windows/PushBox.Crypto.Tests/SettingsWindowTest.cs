@@ -260,6 +260,25 @@ public sealed class SettingsWindowTest : IDisposable
     }
 
     [Fact]
+    public void TheUpdatePageListsTheBuiltInMirrorsAndTheDirectSwitch()
+    {
+        Sta.Run(() =>
+        {
+            var window = new SettingsWindow(Offline(), ClientSettings.Defaults, _ => { });
+
+            Assert.True(window.ProbeDirectEnabled);
+            Assert.Equal(new[]
+            {
+                "gh-proxy.com", "ghfast.top", "ghproxy.net", "bgithub.xyz", "gitclone.com", "github.akams.cn"
+            }, window.ProbeMirrorNames);
+            // 接不住发布包的那两条默认停用，列表里仍要看得到
+            Assert.StartsWith("未启用", window.ProbeMirrorStatus("gitclone.com"));
+            Assert.Equal("未测速", window.ProbeMirrorStatus("gh-proxy.com"));
+            window.Close();
+        });
+    }
+
+    [Fact]
     public void AFailureSaysSomethingTheUserCanActOn()
     {
         // 设置页的每一格失败都要落成人话，不能只留一个转圈的按钮

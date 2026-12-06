@@ -169,6 +169,22 @@ public static class UpdateMirrors
 public sealed record UpdateCandidate(string Id, string Name, string Url, bool IsDirect);
 
 /// <summary>
+/// 设置页"测速"那一行：同一条源查更新与取安装包各测一次。
+/// <see cref="ApiSupported"/> 为假表示这条模板本来就接不住 api.github.com（{path} 模板），不是失败。
+/// </summary>
+public sealed record SourceProbe(
+    string Id,
+    string Name,
+    bool IsDirect,
+    bool ApiSupported,
+    bool ApiOk,
+    long ApiMillis,
+    string ApiError,
+    bool AssetOk,
+    long AssetMillis,
+    string AssetError);
+
+/// <summary>
 /// 设置里那一份源口径。直连是一个开关，镜像是一张可增删改的表；
 /// <see cref="Candidates"/> 只把<b>启用且展开得出来</b>的项交出去，顺序仅用于并列兜底。
 /// 参数传 <c>null</c> 的调用方拿到的仍是"只直连"的老语义，不会凭空多打几次镜像。

@@ -137,6 +137,13 @@ public sealed class UpdateClient
     /// <summary>GitHub 无 UA 直接 403，这一句是硬性要求而不是礼貌。</summary>
     private const string UserAgent = "PushBox-Windows";
 
+    /// <summary>
+    /// 还不知道这次要下哪个安装包时，测速拿这一个小文件代替：同是 github.com 上的原始下载，
+    /// 镜像的转发路径一致，读 64KB 就能比出快慢。
+    /// </summary>
+    public const string SampleAssetUrl =
+        "https://github.com/iamplusdev/push-box/raw/main/README.md";
+
     /// <summary>安装包名的前后缀：CI 产物是 <c>PushBox-Setup-{version}-win-x64.exe</c>（见 installer/PushBox.iss 的 OutputBaseFilename）。</summary>
     private const string InstallerPrefix = "PushBox-Setup-";
     private const string InstallerArch = "win-x64";
@@ -247,6 +254,66 @@ public sealed class UpdateClient
 
         SourceCache.Put(key, best.Candidate.Id, _sourceCacheTtl);
         return best.Release;
+    }
+
+    /// <summary>
+    /// 设置页"测速"按钮：同一条源并行测两件事——能不能返回 releases JSON，以及下载前 64KB 要多久。
+    /// 两组探测一起发，总耗时取较慢的那一组；单条源失败只记在它自己那一行，不影响别的行。
+    /// </summary>
+    public async Task<IReadOnlyList<SourceProbe>> ProbeAsync(UpdateSources sources, ProxyChoice? proxy,
+        string? assetUrl = null, CancellationToken ct = default)
+    {
+        var apiCandidates = sources.Candidates(ReleasesUrl, forApi: true);
+        var assetCandidates = sources.Candidates(assetUrl ?? SampleAssetUrl, forApi: false);
+
+        // 两组同时发：先启任务再 await，别让检查跑完才去摸下载
+        var apiTask = Task.WhenAll(apiCandidates.Select(c => ProbeApiAsync(c, proxy, ct)));
+        var assetTask = Task.WhenAll(assetCandidates.Select(c => ProbeAssetAsync(c, proxy, ct)));
+        var api = await apiTask.ConfigureAwait(false);
+        var asset = await assetTask.ConfigureAwait(false);
+
+        var order = new List<string>();
+        var map = new Dictionary<string, SourceProbe>(StringComparer.Ordinal);
+        foreach (var probe in api)
+        {
+            var id = probe.Candidate.Id;
+            if (!map.ContainsKey(id)) order.Add(id);
+            map[id] = new SourceProbe(id, probe.Candidate.Name, probe.Candidate.IsDirect,
+                true, probe.Release != null, (long)probe.Elapsed.TotalMilliseconds,
+                ProbeMessage(probe.Error), false, 0, "");
+        }
+
+        foreach (var probe in asset)
+        {
+            var id = probe.Candidate.Id;
+            if (map.TryGetValue(id, out var existing))
+            {
+                map[id] = existing with
+                {
+                    AssetOk = probe.Ok,
+                    AssetMillis = (long)probe.Elapsed.TotalMilliseconds,
+                    AssetError = ProbeMessage(probe.Error)
+                };
+            }
+            else
+            {
+                order.Add(id);
+                map[id] = new SourceProbe(id, probe.Candidate.Name, probe.Candidate.IsDirect,
+                    false, false, 0, "",
+                    probe.Ok, (long)probe.Elapsed.TotalMilliseconds, ProbeMessage(probe.Error));
+            }
+        }
+
+        return order.Select(id => map[id]).ToArray();
+    }
+
+    /// <summary>去掉各层探测自己加的"更新检查失败/下载探测失败"前缀，设置页只需要那句原因。</summary>
+    private static string ProbeMessage(Exception? error)
+    {
+        if (error == null) return "";
+        const string asset = "下载探测失败：";
+        var message = Clean(error.Message);
+        return message.StartsWith(asset, StringComparison.Ordinal) ? message[asset.Length..] : message;
     }
 
     private sealed record ApiProbe(UpdateCandidate Candidate, GitHubRelease? Release,

@@ -443,6 +443,36 @@ public sealed class UpdateTest : IDisposable
         Assert.False(File.Exists(dest + ".tmp"));
     }
 
+    /// <summary>设置页测速一次给一条源两份读数：能不能查接口、下载前 64KB 多久。</summary>
+    [Fact]
+    public async Task ProbeReportsTheApiAndDownloadSideOfEverySource()
+    {
+        var handler = new FakeHandler(request =>
+            request.Message.RequestUri!.Host == "api.github.com"
+                ? Support.Reply(HttpStatusCode.OK, ReleasesJson)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(new byte[70_000])
+                });
+        var client = new UpdateClient(new HttpClient(handler),
+            downloadClient: _ => new HttpClient(handler), sourceCacheTtl: TimeSpan.Zero);
+        var sources = new UpdateSources(true, new[]
+        {
+            new UpdateMirror("ghfast", "ghfast.top", "https://ghfast.top/{url}", false, true)
+        });
+
+        var probes = await client.ProbeAsync(sources, proxy: null);
+
+        var direct = Assert.Single(probes.Where(p => p.Id == "direct"));
+        Assert.True(direct.ApiSupported);
+        Assert.True(direct.ApiOk);
+        Assert.True(direct.AssetOk);
+
+        var ghfast = Assert.Single(probes.Where(p => p.Id == "ghfast"));
+        Assert.False(ghfast.ApiSupported);
+        Assert.True(ghfast.AssetOk);
+    }
+
     /// <summary>下载也按测速顺序：两条都能拿到包时，64KB 先读完的那条负责正式下载。</summary>
     [Fact]
     public async Task TheDownloadGoesThroughTheFastestProbe()
