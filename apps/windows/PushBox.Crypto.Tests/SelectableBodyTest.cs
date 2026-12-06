@@ -54,9 +54,9 @@ public class SelectableBodyTest
 
     /// <summary>
     /// 天气卡片那种"几行硬换行"的正文：最宽的那一行必须原样留在一行里。
-    /// 它的宽（175.577）和标尺报出来的宽（175.5767）差不到 0.001，文档却因此把末尾那个"阴"
-    /// 折到下一行——用户看到的就是"下一行只剩一两个字"。最宽行本身就是气泡宽度的来源，
-    /// 它自己反而被折断，这条用例就是钉住这个矛盾。
+    /// 这里的 154.98 是正确替换出来的标尺宽（2026-12-06 之前 Emoji.Wpf 在跨行 Run 上把 ☁
+    /// 重复插了一次，标尺因此量到 175.58——旧断言钉的是那个 bug 的宽度，不是真实行宽）。
+    /// 最宽行本身就是气泡宽度的来源，它自己反而被折断，这条用例就是钉住这个矛盾。
     /// </summary>
     [Fact]
     public void TheWidestHardWrappedLineIsNeverBrokenAgain()
@@ -69,7 +69,7 @@ public class SelectableBodyTest
             // 三行就是三行：4 行 = 最宽那一行被折了，末尾那个字单独占一行
             Assert.Equal(3 * MarkdownStyle.BodyLine, body.DesiredSize.Height, 0.01);
             // 气泡贴着最宽的那一行收，而不是吃满 570
-            Assert.InRange(body.DesiredSize.Width, 175.5, 177);
+            Assert.InRange(body.DesiredSize.Width, 154.5, 156);
             Assert.Equal(body.Document.PageWidth, body.DesiredSize.Width);
         });
     }

@@ -343,6 +343,26 @@ public class MarkdownViewTest
     }
 
     /// <summary>
+    /// 多行正文里的 emoji 必须逐行替换。<c>Emoji.Wpf 0.3.4</c> 对含换行的单个 Run 按 TextPointer
+    /// 偏移替换会错位：实测「✅ 新增 4K…\n✅ 新增 1080P…」会把第二行的 ✅ 插两遍、还把第一行的
+    /// 「4」吃掉。拆成每行一个 Run 之后，两枚 ✅ 就只该有两枚字形。
+    /// </summary>
+    [Fact]
+    public void AMultiLineBodyKeepsOneGlyphPerEmojiInsteadOfDuplicatingAcrossTheLineBreak()
+    {
+        Sta.Run(() =>
+        {
+            var body = "✅ 新增 4K 壁纸：0 张\n✅ 新增 1080P 壁纸：0 张";
+            var text = MarkdownView.Text(body, Style, 15, 23, Style.Text, false);
+
+            Assert.Equal(2, text.Inlines.OfType<InlineUIContainer>().Count());
+            var rest = string.Concat(text.Inlines.OfType<Run>().Select(r => r.Text));
+            Assert.Contains("新增 4K 壁纸", rest);
+            Assert.Contains("新增 1080P 壁纸", rest);
+        });
+    }
+
+    /// <summary>
     /// 替换前那道"这一串里有没有 emoji"的预筛不能漏。一个都没命中时库仍然要把逐字符的
     /// TextPointer 走查跑完（实测一条 1200 字的正文 14ms，替换 0 次；一屏十几条气泡各建两棵树，
     /// 冷开一条会话就有 60ms 花在这里），所以 <see cref="EmojiText"/> 先问库自己那支正则。

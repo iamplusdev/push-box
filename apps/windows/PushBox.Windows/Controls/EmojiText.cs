@@ -48,6 +48,36 @@ public static class EmojiText
         // （实测一条 1200 字的正文 14ms，替换 0 次）。一屏十几条气泡各建两棵树，
         // 冷开一条会话就有 60ms 花在"扫一遍确认没有"——预筛之后这一笔降到 13ms
         if (!MatchesEmoji(run.Text)) return;
+
+        // Emoji.Wpf 0.3.4 在同一 Run 里跨换行算 TextPointer 偏移会错位（2026-12-06 实测：
+        // 第二行开头的 ✅ 被插了两次、第一行「4K」的「4」还被吃掉）。按行拆成多个 Run +
+        // LineBreak，每行单独替换，偏移就只是行内偏移。
+        var text = run.Text;
+        if (text.IndexOf('\n') < 0 && text.IndexOf('\r') < 0)
+        {
+            SubstituteLine(run);
+            return;
+        }
+        if (run.SiblingInlines is not { } siblings)
+        {
+            // 还没挂进树：没有兄弟集合可拆，只能保持旧行为（调用方都先 Add 再调这里）
+            SubstituteLine(run);
+            return;
+        }
+
+        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0) siblings.InsertBefore(run, new LineBreak());
+            var line = CloneWithText(run, lines[i]);
+            siblings.InsertBefore(run, line);
+            SubstituteLine(line);
+        }
+        siblings.Remove(run);
+    }
+
+    private static void SubstituteLine(Run run)
+    {
         try
         {
             Emoji.Wpf.FlowDocumentExtensions.SubstituteGlyphs(run);
@@ -56,6 +86,30 @@ public static class EmojiText
         {
             AppLog.EmojiSubstituteFailed(e.GetType().Name);
         }
+    }
+
+    /// <summary>
+    /// 拆行时只搬<b>本地设置过</b>的样式：直接读 <c>source.FontFamily</c> 拿到的是解析后的生效值
+    /// （原本继承自段落的 Segoe UI 会被固化成 Microsoft YaHei UI），行宽因此比原树宽出几个像素，
+    /// 标尺与文档就对不上了。粗体/链接色/行内码这些本来就在 Run 上设了本地值，照样带过去。
+    /// </summary>
+    private static Run CloneWithText(Run source, string text)
+    {
+        var run = new Run(text);
+        CopyLocal(source, run, TextElement.FontWeightProperty);
+        CopyLocal(source, run, TextElement.FontStyleProperty);
+        CopyLocal(source, run, TextElement.FontFamilyProperty);
+        CopyLocal(source, run, TextElement.FontSizeProperty);
+        CopyLocal(source, run, TextElement.ForegroundProperty);
+        CopyLocal(source, run, TextElement.BackgroundProperty);
+        CopyLocal(source, run, Inline.TextDecorationsProperty);
+        return run;
+    }
+
+    private static void CopyLocal(Run source, Run target, DependencyProperty property)
+    {
+        var value = source.ReadLocalValue(property);
+        if (!ReferenceEquals(value, DependencyProperty.UnsetValue)) target.SetValue(property, value);
     }
 
     /// <summary>
