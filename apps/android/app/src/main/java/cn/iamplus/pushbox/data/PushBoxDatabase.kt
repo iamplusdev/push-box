@@ -202,20 +202,37 @@ interface PushBoxDao {
     /**
      * [unreadDelta] 允许为 0：消息落到"正打开着的会话"里时那条已经当场读掉了，
      * 红点不该先涨一格再被清掉（用户会看见闪一下）。
+     *
+     * 不写成一条 UPSERT：`ON CONFLICT … DO UPDATE` 要 SQLite 3.24（Android 11），
+     * minSdk 26 的 Android 8–10 在编译这句话时就报语法错。事务里先 UPDATE、
+     * 0 行命中再 INSERT OR IGNORE，与 UPSERT 的两个分支逐一等价；Room 事务在同一连接上
+     * 串行，先改后插没有竞态，IGNORE 只是兜底。
      */
-    @Query("""
-        INSERT INTO conversations (channel_no, sender_id, name, pinned, muted, lock_private,
-                                   unread_count, last_seq, last_msg_at, last_summary_cached)
-        VALUES (:channelNo, :senderId, :name, 0, 0, 0, :unreadDelta, :seq, :createdAt, :summary)
-        ON CONFLICT(channel_no, sender_id) DO UPDATE SET
-          name = excluded.name,
-          unread_count = unread_count + :unreadDelta,
-          last_seq = MAX(last_seq, excluded.last_seq),
-          last_msg_at = excluded.last_msg_at,
-          last_summary_cached = excluded.last_summary_cached
-    """)
+    @Transaction
     suspend fun bumpConversation(channelNo: String, senderId: String, name: String, seq: Long,
-        createdAt: Long, summary: String?, unreadDelta: Int)
+        createdAt: Long, summary: String?, unreadDelta: Int) {
+        val updated = bumpExisting(channelNo, senderId, name, seq, createdAt, summary, unreadDelta)
+        if (updated == 0) {
+            insertConversation(ConversationRow(channelNo = channelNo, senderId = senderId,
+                name = name, unreadCount = unreadDelta, lastSeq = seq, lastMsgAt = createdAt,
+                lastSummary = summary))
+        }
+    }
+
+    @Query("""
+        UPDATE conversations SET
+          name = :name,
+          unread_count = unread_count + :unreadDelta,
+          last_seq = MAX(last_seq, :seq),
+          last_msg_at = :createdAt,
+          last_summary_cached = :summary
+        WHERE channel_no = :channelNo AND sender_id = :senderId
+    """)
+    suspend fun bumpExisting(channelNo: String, senderId: String, name: String, seq: Long,
+        createdAt: Long, summary: String?, unreadDelta: Int): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertConversation(row: ConversationRow): Long
 
     @Query("UPDATE conversations SET unread_count = 0 WHERE channel_no = :channelNo " +
         "AND sender_id = :senderId")
