@@ -106,7 +106,8 @@ class NotifierChannelTest {
         assertNotNull(await("m-b3".hashCode()))
         notifier.cancelConversation(channelNo, senderA)
 
-        assertNull(await("m-a3".hashCode(), timeoutMs = 300))
+        // cancel() 在系统侧是异步的，这台模拟器上 300ms 并不总能撤完——按"消失"轮询，别拿定长等待赌
+        assertNull(awaitGone("m-a3".hashCode()))
         assertNotNull(await("m-b3".hashCode()))
     }
 
@@ -189,6 +190,15 @@ class NotifierChannelTest {
             Thread.sleep(25)
         }
         return null
+    }
+
+    private fun awaitGone(id: Int, timeoutMs: Long = 3_000): StatusBarNotification? {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (manager.activeNotifications.none { it.id == id }) return null
+            Thread.sleep(25)
+        }
+        return manager.activeNotifications.firstOrNull { it.id == id }
     }
 
     private fun cleanup() {
