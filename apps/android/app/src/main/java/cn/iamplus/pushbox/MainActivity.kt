@@ -319,6 +319,7 @@ private fun AppLockGate(app: App, content: @Composable () -> Unit) {
 private fun AppLockScreen(app: App) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var bioErrorRes by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     val lockUntil by app.pinLockUntil.collectAsState()
     var retryIn by remember { mutableStateOf(app.pinRetrySec()) }
@@ -343,7 +344,9 @@ private fun AppLockScreen(app: App) {
         lifecycleOwner.lifecycle.currentStateFlow.first { it.isAtLeast(Lifecycle.State.RESUMED) }
         autoTried = true
         if (canPromptBiometric(biometricActivity)) {
-            launchBiometricUnlock(biometricActivity) { app.unlock() }
+            launchBiometricUnlock(biometricActivity, { app.unlock() }) {
+                bioErrorRes = biometricErrorRes(it)
+            }
         }
     }
     BoxWithConstraints(
@@ -374,6 +377,7 @@ private fun AppLockScreen(app: App) {
             Text(
                 when {
                     retryIn > 0 -> stringResource(R.string.app_lock_retry_in, retryIn)
+                    bioErrorRes != null -> stringResource(bioErrorRes!!)
                     error -> stringResource(R.string.app_lock_wrong_pin)
                     else -> " "
                 },
@@ -390,11 +394,13 @@ private fun AppLockScreen(app: App) {
                             if (key == "⌫") {
                                 TextButton(onClick = {
                                     error = false
+                                    bioErrorRes = null
                                     if (pin.isNotEmpty()) pin = pin.dropLast(1)
                                 }) { Text(key, style = MaterialTheme.typography.titleMedium) }
                             } else if (key.isNotBlank()) {
                                 TextButton(onClick = {
                                     error = false
+                                    bioErrorRes = null
                                     if (pin.length < 6) pin += key
                                 }) {
                                     // 键盘数字是这一屏最大的字，但六档里最大只到 H1 20；原来走 headlineSmall
@@ -425,8 +431,11 @@ private fun AppLockScreen(app: App) {
             if (biometricOn) {
                 Spacer(Modifier.height(16.dp))
                 OutlinedButton(onClick = {
+                    bioErrorRes = null
                     if (biometricActivity != null) {
-                        launchBiometricUnlock(biometricActivity) { app.unlock() }
+                        launchBiometricUnlock(biometricActivity, { app.unlock() }) {
+                            bioErrorRes = biometricErrorRes(it)
+                        }
                     }
                 }) { Text(stringResource(R.string.app_lock_use_biometric)) }
             }
@@ -439,14 +448,37 @@ private fun canPromptBiometric(activity: FragmentActivity): Boolean =
     BiometricManager.from(activity).canAuthenticate(BIOMETRIC_STRONG or BIOMETRIC_WEAK) ==
         BiometricManager.BIOMETRIC_SUCCESS
 
-/** §8.4 D30 拉起系统生物识别弹窗解锁；允许设备凭据（PIN/图案）作为兜底认证方式。 */
-private fun launchBiometricUnlock(activity: FragmentActivity, onSuccess: () -> Unit) {
+/** 锁死类是"等一会儿自己会好"，其余（硬件没了、录入被删、系统升级锁死）都只能改走 PIN。 */
+private fun biometricErrorRes(errorCode: Int): Int = when (errorCode) {
+    BiometricPrompt.ERROR_LOCKOUT, BiometricPrompt.ERROR_LOCKOUT_PERMANENT ->
+        R.string.app_lock_biometric_locked_out
+    else -> R.string.app_lock_biometric_prompt_failed
+}
+
+/**
+ * §8.4 D30 拉起系统生物识别弹窗解锁。PIN 兜底在 App 自己的键盘上，不走设备凭据；
+ * 用户主动取消不给错误，锁死、无硬件这类"用不了"的错要冒到锁屏上，别让人对着不弹的弹窗干等。
+ */
+private fun launchBiometricUnlock(
+    activity: FragmentActivity,
+    onSuccess: () -> Unit,
+    onError: (Int) -> Unit = {},
+) {
     val allowed = BIOMETRIC_STRONG or BIOMETRIC_WEAK
     val prompt = BiometricPrompt(
         activity, ContextCompat.getMainExecutor(activity),
         object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                when (errorCode) {
+                    BiometricPrompt.ERROR_USER_CANCELED,
+                    BiometricPrompt.ERROR_NEGATIVE_BUTTON,
+                    BiometricPrompt.ERROR_CANCELED -> Unit
+                    else -> onError(errorCode)
+                }
             }
         })
     val info = BiometricPrompt.PromptInfo.Builder()

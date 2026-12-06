@@ -173,6 +173,8 @@
     <string name="app_lock_biometric_enable">生物识别解锁</string>
     <string name="app_lock_biometric_desc">允许用指纹 / 面容解锁，PIN 仍作为兜底方式。</string>
     <string name="app_lock_biometric_unavailable">未检测到可用的指纹 / 面容，请先在系统设置中录入。</string>
+    <string name="app_lock_biometric_locked_out">生物识别尝试次数过多，请稍后再试或改用 PIN</string>
+    <string name="app_lock_biometric_prompt_failed">生物识别暂时不可用，请改用 PIN 解锁</string>
     <string name="section_notification">通知</string>
     <!-- 设置首屏与二级页：首屏只留日常项，其余各自成页 -->
     <string name="section_more">更多</string>
