@@ -154,6 +154,28 @@ public sealed class UpdateTest : IDisposable
         Assert.Null(broken.Proxy);
     }
 
+    /// <summary>镜像加速＝直接连镜像：代理那一档只挂在直连 GitHub 的请求上，镜像请求一律强制直连。</summary>
+    [Fact]
+    public async Task MirrorsBypassTheConfiguredProxyWhileDirectUsesIt()
+    {
+        var seen = new List<ProxyChoice?>();
+        var client = new UpdateClient(downloadClient: proxy =>
+        {
+            lock (seen) seen.Add(proxy);
+            return new HttpClient(new FakeHandler(_ =>
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[1024]) }));
+        }, sourceCacheTtl: TimeSpan.Zero);
+        var custom = new ProxyChoice(UpdateProxyMode.Custom, "127.0.0.1:7890");
+        var dest = Path.Combine(_dir, "bypass.exe");
+
+        await client.DownloadAsync("https://github.com/iamplusdev/push-box/raw/main/x.exe", dest, null,
+            custom, SourcesWithGhProxy());
+
+        Assert.Contains(seen, p => p == custom);
+        Assert.Contains(seen, p => p is { Mode: UpdateProxyMode.Direct });
+        Assert.True(File.Exists(dest));
+    }
+
     [Fact]
     public void TheProxyDropdownIndexAndTheModeMapBothWays()
     {

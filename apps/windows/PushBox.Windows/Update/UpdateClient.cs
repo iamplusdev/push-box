@@ -213,7 +213,7 @@ public sealed class UpdateClient
 
         // 只有一条就别测了：测速那趟请求本身就是这次检查，省一次往返
         if (candidates.Count == 1)
-            return await CheckOneAsync(candidates[0].Url, proxy, ct).ConfigureAwait(false);
+            return await CheckOneAsync(candidates[0], proxy, ct).ConfigureAwait(false);
 
         var key = CacheKey("check", candidates);
         var cached = SourceCache.Get(key, _sourceCacheTtl);
@@ -223,7 +223,7 @@ public sealed class UpdateClient
         {
             try
             {
-                var release = await CheckOneAsync(first.Url, proxy, ct).ConfigureAwait(false);
+                var release = await CheckOneAsync(first, proxy, ct).ConfigureAwait(false);
                 SourceCache.Put(key, first.Id, _sourceCacheTtl);
                 return release;
             }
@@ -324,7 +324,7 @@ public sealed class UpdateClient
         var clock = Stopwatch.StartNew();
         try
         {
-            var release = await CheckOneAsync(candidate.Url, proxy, ct).ConfigureAwait(false);
+            var release = await CheckOneAsync(candidate, proxy, ct).ConfigureAwait(false);
             return new ApiProbe(candidate, release, clock.Elapsed, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -341,14 +341,17 @@ public sealed class UpdateClient
     private static bool IsSourceFailure(Exception e) =>
         e is HttpRequestException or JsonException or IOException or OperationCanceledException;
 
-    private async Task<GitHubRelease> CheckOneAsync(string url, ProxyChoice? proxy, CancellationToken ct)
+    private async Task<GitHubRelease> CheckOneAsync(UpdateCandidate candidate, ProxyChoice? proxy,
+        CancellationToken ct)
     {
         // 检查这一趟也要按用户那一档走网络：默认跟随系统，选了直连/自定义就落到这只现造的客户端上。
-        // 一次检查最长 _checkTimeout；下载则是另一只不限时的客户端（大文件不该被 20 秒掐断）
-        using var owned = _http == null ? new HttpClient(HandlerFor(proxy)) { Timeout = _checkTimeout } : null;
+        // 镜像源例外，一律直连（见 ProxyFor）。一次检查最长 _checkTimeout；下载则是另一只不限时的客户端。
+        using var owned = _http == null
+            ? new HttpClient(HandlerFor(ProxyFor(candidate, proxy))) { Timeout = _checkTimeout }
+            : null;
         var client = _http ?? owned!;
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
         request.Headers.UserAgent.ParseAdd(UserAgent);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
 
@@ -504,7 +507,7 @@ public sealed class UpdateClient
         // 只有一条就别测了：测速读的 64KB 和真正下载的第一步是同一份流量
         if (candidates.Count == 1)
         {
-            await DownloadOneAsync(candidates[0].Url, dest, progress, proxy, ct).ConfigureAwait(false);
+            await DownloadOneAsync(candidates[0], dest, progress, proxy, ct).ConfigureAwait(false);
             return;
         }
 
@@ -516,7 +519,7 @@ public sealed class UpdateClient
         {
             try
             {
-                await DownloadOneAsync(first.Url, dest, progress, proxy, ct).ConfigureAwait(false);
+                await DownloadOneAsync(first, dest, progress, proxy, ct).ConfigureAwait(false);
                 SourceCache.Put(key, first.Id, _sourceCacheTtl);
                 return;
             }
@@ -552,7 +555,7 @@ public sealed class UpdateClient
             ct.ThrowIfCancellationRequested();
             try
             {
-                await DownloadOneAsync(candidate.Url, dest, progress, proxy, ct).ConfigureAwait(false);
+                await DownloadOneAsync(candidate, dest, progress, proxy, ct).ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -578,7 +581,7 @@ public sealed class UpdateClient
         timeout.CancelAfter(ProbeTimeout);
         try
         {
-            using var client = _downloadClient(proxy);
+            using var client = _downloadClient(ProxyFor(candidate, proxy));
             using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
             request.Headers.UserAgent.ParseAdd(UserAgent);
             // 只取前 64KB；服务端不认 Range 时也无妨，读满就放开连接
@@ -646,8 +649,8 @@ public sealed class UpdateClient
         return message.StartsWith(prefix, StringComparison.Ordinal) ? message[prefix.Length..] : message;
     }
 
-    private async Task DownloadOneAsync(string url, string dest, IProgress<DownloadTick>? progress,
-        ProxyChoice? proxy, CancellationToken ct)
+    private async Task DownloadOneAsync(UpdateCandidate candidate, string dest,
+        IProgress<DownloadTick>? progress, ProxyChoice? proxy, CancellationToken ct)
     {
         var temp = dest + ".tmp";
         try
@@ -659,8 +662,8 @@ public sealed class UpdateClient
             // 上一次的半截临时文件删不掉（被占用）也没关系，下面 Create 会覆盖
         }
 
-        using var client = _downloadClient(proxy);
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        using var client = _downloadClient(ProxyFor(candidate, proxy));
+        using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
         request.Headers.UserAgent.ParseAdd(UserAgent);
         // Accept: octet-stream 让 GitHub 直发二进制而非又包一层 JSON
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
@@ -714,6 +717,15 @@ public sealed class UpdateClient
     {
         Timeout = System.Threading.Timeout.InfiniteTimeSpan
     };
+
+    /// <summary>
+    /// 镜像加速的口径：镜像一律直连，不挂代理、也不跟随系统代理——它的意义就是绕开"直连 GitHub"
+    /// 那条可能被墙/被限速的路；代理那一档只作用于直连 GitHub 的候选。
+    /// </summary>
+    internal static ProxyChoice? ProxyFor(UpdateCandidate candidate, ProxyChoice? proxy) =>
+        candidate.IsDirect ? proxy : DirectOnly;
+
+    private static readonly ProxyChoice DirectOnly = new(UpdateProxyMode.Direct);
 
     /// <summary>
     /// 代理三档落到 handler 上。自定义写歪了（<see cref="ProxyChoice.AddressOf"/> 给 null）时
