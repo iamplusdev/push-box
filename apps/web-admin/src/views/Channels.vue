@@ -83,8 +83,9 @@
           <span class="pb-mono">{{ formatTime(row.created_at) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="100" fixed="right">
+      <el-table-column label="操作" width="170" fixed="right">
         <template #default="{ row }">
+          <el-button link type="primary" @click.stop="handleRotate(row)">重置密钥</el-button>
           <el-button type="danger" link @click.stop="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -185,8 +186,8 @@
     </el-dialog>
 
     <el-dialog
-      v-model="resultVisible"
-      title="频道已创建"
+      v-model="secretVisible"
+      :title="secretTitle"
       width="520px"
       :close-on-click-modal="false"
     >
@@ -195,24 +196,24 @@
         :closable="false"
         show-icon
         title="密钥只显示这一次"
-        description="关闭后无法再次查看；丢失只能重置密钥，旧密钥会立即失效。"
+        :description="secretHint"
       />
-      <el-descriptions v-if="createdChannel" :column="1" border class="result-desc">
+      <el-descriptions v-if="secretChannel" :column="1" border class="result-desc">
         <el-descriptions-item label="频道号码">
           <div class="copy-row">
-            <span class="pb-mono">{{ createdChannel.channel_no }}</span>
-            <CopyButton :text="createdChannel.channel_no" label="频道号码" />
+            <span class="pb-mono">{{ secretChannel.channel_no }}</span>
+            <CopyButton :text="secretChannel.channel_no" label="频道号码" />
           </div>
         </el-descriptions-item>
         <el-descriptions-item label="频道密钥">
           <div class="copy-row">
-            <span class="pb-mono secret-text">{{ createdChannel.secret }}</span>
-            <CopyButton :text="createdChannel.secret" label="频道密钥" />
+            <span class="pb-mono secret-text">{{ secretChannel.secret }}</span>
+            <CopyButton :text="secretChannel.secret" label="频道密钥" />
           </div>
         </el-descriptions-item>
       </el-descriptions>
       <template #footer>
-        <el-button type="primary" @click="resultVisible = false">我已保存</el-button>
+        <el-button type="primary" @click="secretVisible = false">我已保存</el-button>
       </template>
     </el-dialog>
   </div>
@@ -226,7 +227,7 @@ import { Search } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import LoadError from '@/components/LoadError.vue'
 import CopyButton from '@/components/CopyButton.vue'
-import { getChannels, createChannel, deleteChannel } from '@/api/channels'
+import { getChannels, createChannel, deleteChannel, rotateChannelSecret } from '@/api/channels'
 import { getDevices } from '@/api/devices'
 import { describeRequestError } from '@/utils/request'
 import type { Channel, Device } from '@/api/types'
@@ -314,6 +315,27 @@ async function handleDelete(row: Channel) {
   }
 }
 
+/** 重置密钥是安全动作：旧密钥立刻作废，确认框里说清"正在用它的程序会 401"。 */
+async function handleRotate(row: Channel) {
+  try {
+    await ElMessageBox.confirm(
+      `确定重置频道 ${row.channel_no}（${row.name || row.channel_no}）的密钥吗？旧密钥立即失效，正在用它投递的程序会收到 401。`,
+      '重置密钥',
+      { type: 'warning', confirmButtonType: 'danger', confirmButtonText: '重置' }
+    )
+  } catch {
+    return // 用户取消
+  }
+  try {
+    const res: any = await rotateChannelSecret(row.channel_no)
+    secretMode.value = 'rotate'
+    secretChannel.value = { channel_no: res.channel_no, secret: res.secret, name: res.name || '' }
+    secretVisible.value = true
+  } catch {
+    // 拦截器已提示错误，页面保持原样
+  }
+}
+
 // ---------- 新建频道 ----------
 
 const createVisible = ref(false)
@@ -323,8 +345,16 @@ const devicesLoading = ref(false)
 const devicesLoaded = ref(false)
 const devicesLoadError = ref('')
 const createForm = reactive({ groupId: '', name: '', maxLevel: 'error', maxImages: 4 })
-const resultVisible = ref(false)
-const createdChannel = ref<{ channel_no: string; secret: string; name: string } | null>(null)
+// 创建和重置共用同一个"只显示一次"的结果弹窗，文案随来源切换
+const secretVisible = ref(false)
+const secretMode = ref<'create' | 'rotate'>('create')
+const secretChannel = ref<{ channel_no: string; secret: string; name: string } | null>(null)
+const secretTitle = computed(() => (secretMode.value === 'create' ? '频道已创建' : '密钥已重置'))
+const secretHint = computed(() =>
+  secretMode.value === 'create'
+    ? '关闭后无法再次查看；丢失只能重置密钥，旧密钥会立即失效。'
+    : '旧密钥已立即失效，正在用它的程序会收到 401，请改用新密钥；关闭后无法再次查看。'
+)
 
 /** 空间没有名字表，只能从设备行里去重；顺手数一下每个空间有几台设备。 */
 const spaceOptions = computed(() => {
@@ -380,13 +410,14 @@ async function submitCreate() {
       maxLevel: createForm.maxLevel,
       maxImages: createForm.maxImages
     })
-    createdChannel.value = {
+    secretMode.value = 'create'
+    secretChannel.value = {
       channel_no: res.channel_no,
       secret: res.secret,
       name: res.name || ''
     }
     createVisible.value = false
-    resultVisible.value = true
+    secretVisible.value = true
     fetchChannels()
   } catch (e) {
     // 拦截器已提示错误，表单保持打开

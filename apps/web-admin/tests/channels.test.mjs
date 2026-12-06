@@ -35,8 +35,19 @@ test('空间下拉从设备行去重，提交用 groupId 而不是散落的字�
 test('密钥只在创建结果里出现一次，并提示丢失需重置', () => {
   const text = page()
   assert.match(text, /密钥只显示这一次/)
-  assert.match(text, /createdChannel\.secret/)
-  assert.match(text, /CopyButton :text="createdChannel\.secret"/)
+  assert.match(text, /secretChannel\.secret/)
+  assert.match(text, /CopyButton :text="secretChannel\.secret"/)
   // 列表请求里不该顺手把 secret 塞进表单默认值
   assert.doesNotMatch(text, /secret: ''/)
+})
+
+test('重置密钥有入口，且真的调到服务端的 rotate-secret', () => {
+  const text = page()
+  assert.match(text, /@click\.stop="handleRotate\(row\)">重置密钥/)
+  assert.match(text, /rotateChannelSecret\(row\.channel_no\)/)
+  assert.match(text, /旧密钥已立即失效/)
+  const client = api()
+  assert.match(client, /rotateChannelSecret/)
+  assert.match(client, /\/admin\/channels\/\$\{channelNo\}\/rotate-secret/)
+  assert.match(client, /method: 'POST'/)
 })

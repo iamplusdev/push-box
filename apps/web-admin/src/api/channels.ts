@@ -36,3 +36,11 @@ export function deleteChannel(channelNo: string) {
     method: 'DELETE'
   })
 }
+
+/** 重置频道密钥：旧密钥立即失效，新密钥只在响应里返回这一次。 */
+export function rotateChannelSecret(channelNo: string) {
+  return request({
+    url: `/admin/channels/${channelNo}/rotate-secret`,
+    method: 'POST'
+  })
+}
