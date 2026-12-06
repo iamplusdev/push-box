@@ -3,43 +3,45 @@ package cn.iamplus.pushbox.net
 import java.net.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 更新网络的纯判定：镜像候选顺序与自定义前缀归一、自定义代理的协议/端口。
- * 两边（PC/Android）算的是同一套口径，用例也照着同一组边界写。
+ * 更新网络的纯判定：旧三档 UI 的临时映射与自定义代理的协议/端口。
+ * 镜像表本身的口径在 [UpdateMirrorsTest]，两边（PC/Android）算的是同一套。
  */
 class UpdateNetworkTest {
 
-    private val asset =
-        "https://github.com/iamplusdev/push-box/releases/download/android-v9.9.9/pushbox-release-9.9.9.apk"
-
     @Test
-    fun autoSourceTriesDirectThenBuiltInMirrors() {
-        assertEquals(
-            listOf(asset, "https://gh-proxy.com/$asset", "https://ghfast.top/$asset"),
-            UpdateNetwork(source = UpdateSourceMode.Auto).sourceUrls(asset))
+    fun theOldThreeChipUiMapsOntoTheMirrorTable() {
+        // 自动：直连 + 内置六条（其中四条启用）
+        val auto = UpdateNetwork().withSource(UpdateSourceMode.Auto)
+        assertTrue(auto.direct)
+        assertEquals(UpdateMirrors.DEFAULTS, auto.mirrors)
 
-        // 检查那条是 api.github.com：不转发 api 的 ghfast 不参与
-        val api = "https://api.github.com/repos/iamplusdev/push-box/releases?per_page=30"
-        assertEquals(listOf(api, "https://gh-proxy.com/$api"),
-            UpdateNetwork(source = UpdateSourceMode.Auto).sourceUrls(api))
+        // 直连：镜像一条不剩，但名单保留，切回自动还是原来那六条
+        val only = UpdateNetwork().withSource(UpdateSourceMode.Direct)
+        assertTrue(only.direct)
+        assertEquals(6, only.mirrors.size)
+        assertTrue(only.mirrors.none { it.enabled })
+
+        // 自定义：落成一条 custom 行，直连让位
+        val custom = UpdateNetwork().withSourcePrefix(" gh-proxy.com ")
+        assertEquals(UpdateSourceMode.Custom, custom.source)
+        assertEquals("https://gh-proxy.com/", custom.sourcePrefix)
+        assertTrue(!custom.direct)
+        assertEquals(listOf("custom"), custom.mirrors.map { it.id })
+        assertTrue(custom.mirrors[0].enabled)
     }
 
     @Test
-    fun directAndCustomSourcesAreExplicit() {
-        val url = "https://github.com/a/b/setup.apk"
-        assertEquals(listOf(url),
-            UpdateNetwork(source = UpdateSourceMode.Direct).sourceUrls(url))
-
-        // 只填域名也行，斜杠会补齐
-        assertEquals(listOf("https://gh-proxy.com/$url"),
-            UpdateNetwork(source = UpdateSourceMode.Custom, sourcePrefix = " gh-proxy.com ")
-                .sourceUrls(url))
-
-        // 填歪了（把端口当主机）退回自动回退，而不是拼出一个陌生地址
-        assertEquals(UpdateNetwork(source = UpdateSourceMode.Auto).sourceUrls(url),
-            UpdateNetwork(source = UpdateSourceMode.Custom, sourcePrefix = "7890").sourceUrls(url))
+    fun anInvalidCustomPrefixKeepsTheRowButLeavesNothingEnabled() {
+        // 填歪了（把端口当主机）：行还在（好让输入框留着原文），但禁用 → 没有候选，
+        // 检查会明说"没有启用的更新源"，而不是拼出一个陌生地址去打
+        val broken = UpdateNetwork().withSourcePrefix("7890")
+        assertEquals(UpdateSourceMode.Custom, broken.source)
+        assertTrue(!broken.mirrors[0].enabled)
+        assertTrue(broken.sources.candidates(UpdateApi.RELEASES_URL, forApi = true).isEmpty())
     }
 
     @Test

@@ -1108,19 +1108,19 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
         Text(stringResource(R.string.update_source_label), style = bodyMedium)
         androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             ChoiceChip(stringResource(R.string.update_source_auto), network.source == UpdateSourceMode.Auto) {
-                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Auto))
+                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Auto))
             }
             ChoiceChip(stringResource(R.string.update_source_direct), network.source == UpdateSourceMode.Direct) {
-                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Direct))
+                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Direct))
             }
             ChoiceChip(stringResource(R.string.update_source_custom), network.source == UpdateSourceMode.Custom) {
-                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Custom))
+                app.setUpdateNetwork(network.withSource(UpdateSourceMode.Custom))
             }
         }
         if (network.source == UpdateSourceMode.Custom) {
             OutlinedTextField(
                 value = network.sourcePrefix,
-                onValueChange = { app.setUpdateNetwork(network.copy(sourcePrefix = it)) },
+                onValueChange = { app.setUpdateNetwork(network.withSourcePrefix(it)) },
                 label = { Text(stringResource(R.string.update_source_prefix)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth())

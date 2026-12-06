@@ -8,9 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.iamplus.pushbox.net.UpdateMirrors
 import cn.iamplus.pushbox.net.UpdateNetwork
 import cn.iamplus.pushbox.net.UpdateProxyMode
-import cn.iamplus.pushbox.net.UpdateSourceMode
+import cn.iamplus.pushbox.net.UpdateSources
 import dev.pushbox.core.crypto.B64
 import dev.pushbox.core.crypto.Ed25519
 import dev.pushbox.core.crypto.X25519
@@ -190,11 +191,18 @@ class IdentityStore(context: Context) {
     suspend fun setAutoCheckUpdate(enabled: Boolean) = store.edit { it[AUTO_CHECK_UPDATE] = enabled }
 
     /**
-     * D32 更新网络：代理三档 + 镜像源。只作用于更新流量（检查 + 下载），与业务连接无关。
-     * 缺项/拼错一律回默认（跟随系统 + 自动回退）——那是没被人动过、也最可能救回一次检查的那一档。
+     * D32 更新网络：代理三档 + 源口径（直连开关 + 镜像表）。只作用于更新流量（检查 + 下载），与业务连接无关。
+     * 缺项/拼错一律回默认（跟随系统 + 直连 + 内置镜像）——那是没被人动过、也最可能救回一次检查的那一档。
+     * 旧的 update_source/update_source_prefix 存在时按当时的语义翻一次，下次保存即写成新键。
      */
     suspend fun updateNetwork(): UpdateNetwork {
         val p = store.data.first()
+        val sources = p[UPDATE_MIRRORS]?.let { raw ->
+            UpdateSources(
+                direct = p[UPDATE_DIRECT] ?: true,
+                mirrors = UpdateMirrors.decode(raw) ?: UpdateMirrors.DEFAULTS,
+            )
+        } ?: UpdateMirrors.migrateLegacy(p[UPDATE_SOURCE], p[UPDATE_SOURCE_PREFIX])
         return UpdateNetwork(
             proxy = when (p[UPDATE_PROXY]) {
                 "direct" -> UpdateProxyMode.Direct
@@ -202,12 +210,8 @@ class IdentityStore(context: Context) {
                 else -> UpdateProxyMode.System
             },
             proxyAddress = p[UPDATE_PROXY_ADDRESS].orEmpty(),
-            source = when (p[UPDATE_SOURCE]) {
-                "direct" -> UpdateSourceMode.Direct
-                "custom" -> UpdateSourceMode.Custom
-                else -> UpdateSourceMode.Auto
-            },
-            sourcePrefix = p[UPDATE_SOURCE_PREFIX].orEmpty(),
+            direct = sources.direct,
+            mirrors = sources.mirrors,
         )
     }
 
@@ -218,12 +222,11 @@ class IdentityStore(context: Context) {
             UpdateProxyMode.System -> "system"
         }
         it[UPDATE_PROXY_ADDRESS] = network.proxyAddress.trim()
-        it[UPDATE_SOURCE] = when (network.source) {
-            UpdateSourceMode.Direct -> "direct"
-            UpdateSourceMode.Custom -> "custom"
-            UpdateSourceMode.Auto -> "auto"
-        }
-        it[UPDATE_SOURCE_PREFIX] = network.sourcePrefix.trim()
+        it[UPDATE_DIRECT] = network.direct
+        it[UPDATE_MIRRORS] = UpdateMirrors.encode(network.mirrors)
+        // 新键落下之后旧三档就是死数据，留着只会在下一次读不到 update_mirrors 时把旧选择翻回来
+        it.remove(UPDATE_SOURCE)
+        it.remove(UPDATE_SOURCE_PREFIX)
     }
 
     /**
@@ -297,6 +300,10 @@ class IdentityStore(context: Context) {
         private val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
         private val UPDATE_PROXY = stringPreferencesKey("update_proxy")
         private val UPDATE_PROXY_ADDRESS = stringPreferencesKey("update_proxy_address")
+        private val UPDATE_DIRECT = booleanPreferencesKey("update_direct")
+        private val UPDATE_MIRRORS = stringPreferencesKey("update_mirrors")
+
+        // 旧三档的键只读不写：迁移一次后 setUpdateNetwork 会把它们删掉
         private val UPDATE_SOURCE = stringPreferencesKey("update_source")
         private val UPDATE_SOURCE_PREFIX = stringPreferencesKey("update_source_prefix")
         private val FONT_SCALE = stringPreferencesKey("font_scale")
