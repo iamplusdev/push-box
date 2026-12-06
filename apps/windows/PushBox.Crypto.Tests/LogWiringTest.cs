@@ -146,25 +146,6 @@ public sealed class LogWiringTest : IDisposable
 
     // ---- §7.4 搜索 --------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task ARefusedServerSearchNeverRevealsWhatWasTyped()
-    {
-        AppLog.Start(_home);
-        Seed(1, 2);
-        var service = new SearchService(_db, _identities,
-            new DeviceClient(new HttpClient(new FakeHandler(_ => Support.Reply(HttpStatusCode.BadRequest,
-                Support.ErrorBody("invalid_param", Marker))))));
-
-        // 用户敲进去的词在 §14 的黑名单里（query/q/keyword），它进 URL、进状态条，但不进日志
-        var result = await service.SearchAsync("告警碎片DELTA");
-
-        Assert.NotNull(result.Error);
-        var line = Assert.Single(WiringLines());
-        Assert.Contains("服务端搜索被拒 invalid_param PushBoxApiException", line);
-        AssertNothingLikeContent();
-        Assert.DoesNotContain("DELTA", Read());
-    }
-
     // ---- §4.5 媒体 --------------------------------------------------------------------------------
 
     [Fact]

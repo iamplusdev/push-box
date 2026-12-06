@@ -91,7 +91,6 @@ public sealed class AppLogTest : IDisposable
         AppLog.MediaFetchFailed("thumb", "PushBoxTransportException");
         AppLog.ReadReported(3, null);
         AppLog.ToastFellBack("COMException");
-        AppLog.SearchRefused("unauthorized", "PushBoxApiException");
         AppLog.SettingsSaveFailed("UnauthorizedAccessException");
 
         var other = FreshHome("pushbox-log-dump");

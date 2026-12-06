@@ -47,7 +47,7 @@ public sealed record MessageUndo(MessageRow Message, ConversationMeta Conversati
 public sealed record ClearUndo(ConversationMeta Conversation, IReadOnlyList<MessageRow> Messages);
 
 /// <summary>
-/// §3.3 的本地库：conversations / messages / sync_state / fts_messages。
+/// §3.3 的本地库：conversations / messages / sync_state。
 ///
 /// 游标的分工（W4 定下的口径，两处不能互相覆盖）：
 /// - <see cref="IdentityStore"/> 的 last_applied_seq 是"还没开库就知道"的那一份，建连的
@@ -55,16 +55,11 @@ public sealed record ClearUndo(ConversationMeta Conversation, IReadOnlyList<Mess
 /// - 本表的 <see cref="GroupCursorKey"/> 行是落库之后的权威游标，和消息插入在同一个事务里推进
 ///   （§6.2：进程在两步之间被杀，游标绝不能跑到消息前面）。
 /// 因为 DB 写总是先发生，两者不一致时 DB 只会更大，取 max 不会漏消息。
-///
-/// fts_messages 是外部内容表（content='messages'），靠三个触发器同步，正文只在 §3.3 的位置明文存一份。
 /// </summary>
 public sealed class DeviceStore : IDisposable
 {
     /// <summary>sync_state 里存"全局已落库游标"那行的键；行名沿用 §3.3 的 channel_no 列。</summary>
     public const string GroupCursorKey = "";
-
-    /// <summary>中文/单字查询走 LIKE 的下限：trigram 分词按 3 字符切片，短于 3 字符无法命中索引。</summary>
-    private const int TrigramMinTermChars = 3;
 
     private const string MessageColumns =
         "msg_id, seq, channel_no, sender_id, msg_type, title, summary, body, level, link_url, " +
@@ -117,38 +112,6 @@ public sealed class DeviceStore : IDisposable
           last_applied_seq INTEGER NOT NULL DEFAULT 0,
           last_sync_at     INTEGER NOT NULL DEFAULT 0
         );
-        """,
-        // 与 §3.2 服务端 ngram(2) 的动机一致，只是 SQLite 只有 trigram：≥3 字符进索引，
-        // 短查询由 Search() 的 LIKE 分支兜底。
-        """
-        CREATE VIRTUAL TABLE IF NOT EXISTS fts_messages USING fts5(
-          title, summary, body,
-          content='messages', content_rowid='rowid',
-          tokenize='trigram'
-        );
-        """,
-        """
-        CREATE TRIGGER IF NOT EXISTS fts_messages_ai AFTER INSERT ON messages BEGIN
-          INSERT INTO fts_messages(rowid, title, summary, body)
-          VALUES (new.rowid, coalesce(new.title, ''), coalesce(new.summary, ''), coalesce(new.body, ''));
-        END;
-        """,
-        // 外部内容表的 'delete' 必须提交与入库时完全一致的老值，否则索引和正文会长期对不上。
-        """
-        CREATE TRIGGER IF NOT EXISTS fts_messages_ad AFTER DELETE ON messages BEGIN
-          INSERT INTO fts_messages(fts_messages, rowid, title, summary, body)
-          VALUES ('delete', old.rowid, coalesce(old.title, ''), coalesce(old.summary, ''), coalesce(old.body, ''));
-        END;
-        """,
-        // media_ready 只改 media_status，不值得重建索引。
-        """
-        CREATE TRIGGER IF NOT EXISTS fts_messages_au AFTER UPDATE ON messages
-        WHEN old.title IS NOT new.title OR old.summary IS NOT new.summary OR old.body IS NOT new.body BEGIN
-          INSERT INTO fts_messages(fts_messages, rowid, title, summary, body)
-          VALUES ('delete', old.rowid, coalesce(old.title, ''), coalesce(old.summary, ''), coalesce(old.body, ''));
-          INSERT INTO fts_messages(rowid, title, summary, body)
-          VALUES (new.rowid, coalesce(new.title, ''), coalesce(new.summary, ''), coalesce(new.body, ''));
-        END;
         """,
     };
 
@@ -226,21 +189,6 @@ public sealed class DeviceStore : IDisposable
         " WHERE channel_no = :channel_no AND sender_id = :sender_id" +
         " AND strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', 'localtime') = :day" +
         " ORDER BY seq ASC LIMIT :limit;";
-
-    private const string FtsSearchSql =
-        "SELECT " + MessageColumns + " FROM messages" +
-        " WHERE rowid IN (SELECT rowid FROM fts_messages WHERE fts_messages MATCH :term)";
-
-    // lower() 只折叠 ASCII，与 trigram 默认大小写不敏感的口径一致；中文不受影响。
-    // 三个 OR 必须整体括起来：SQL 里 AND 结合得比 OR 紧，不括的话后面追加的"仅本会话"条件
-    // 只管得住最后一个 OR 分支，另外两列就成了全库扫——搜出来的是别的会话。
-    private const string LikeSearchSql =
-        "SELECT " + MessageColumns + " FROM messages" +
-        " WHERE (lower(body) LIKE :pattern ESCAPE '\\' OR lower(title) LIKE :pattern ESCAPE '\\'" +
-        " OR lower(summary) LIKE :pattern ESCAPE '\\')";
-
-    /// <summary>搜索的两条 SQL 共用的尾巴：§7.4 的结果列表按时间倒序，与服务端 /search 同序。</summary>
-    private const string SearchTailSql = " ORDER BY seq DESC LIMIT :limit;";
 
     private readonly SqliteConnection _db;
     private readonly object _gate = new();
@@ -331,8 +279,7 @@ public sealed class DeviceStore : IDisposable
     /// <summary>
     /// §5.3 config（channel_no_reset）：服务端换了对外号码但没换 msg_id，本机以旧号为键的那些行
     /// 既不会被新号覆盖也不会自己消失，界面上就成了"同一批消息两条会话线"。
-    /// 这里只负责认出本机缓存过哪些号码，删行交给 <see cref="ApplyTombstone"/> 的整频道路径
-    /// （连带 FTS 触发器一起走）。
+    /// 这里只负责认出本机缓存过哪些号码，删行交给 <see cref="ApplyTombstone"/> 的整频道路径。
     /// </summary>
     public IReadOnlyList<string> ChannelNumbers()
     {
@@ -346,8 +293,7 @@ public sealed class DeviceStore : IDisposable
         }
     }
 
-    /// <summary>§5.2 全文回捞落库：换回未截断的正文并清掉 truncated，"展开全文"那一行跟着消失。
-    /// body 变了会自动走 FTS 的 au 触发器，所以不需要额外维护索引。</summary>
+    /// <summary>§5.2 全文回捞落库：换回未截断的正文并清掉 truncated，"展开全文"那一行跟着消失。</summary>
     public void ApplyFulltext(string msgId, string body)
     {
         RunTransaction(tx =>
@@ -799,7 +745,7 @@ public sealed class DeviceStore : IDisposable
         """;
 
     /// <summary>票上的正文原样放回，<c>DO NOTHING</c> 而不是 REPLACE：期间这条又被落库一次的话，
-    /// 库里那份带着更新的媒体终态。放回的插入照样触发 fts_messages_ai，所以索引跟着正文一起回来。</summary>
+    /// 库里那份带着更新的媒体终态，别拿票上的旧值盖掉。</summary>
     private const string RestoreMessageSql =
         "INSERT INTO messages (" + MessageColumns + ") VALUES (:msg_id, :seq, :channel_no, :sender_id," +
         " :msg_type, :title, :summary, :body, :level, :link_url, :media_status, :media_count," +
@@ -899,44 +845,6 @@ public sealed class DeviceStore : IDisposable
             cmd.Parameters.AddWithValue(":channel_no", channelNo);
             cmd.Parameters.AddWithValue(":sender_id", senderId);
             cmd.Parameters.AddWithValue(":day", day);
-            cmd.Parameters.AddWithValue(":limit", limit);
-            using var reader = cmd.ExecuteReader();
-            return ReadMessages(reader);
-        }
-    }
-
-    /// <summary>
-    /// §3.3 本地即时搜索：≥3 字符进 FTS5 trigram 索引，更短的单字/双字查询退回 LIKE。
-    /// channelNo/senderId 给定时就是 §7.4 的"仅本会话"——对话页那个搜索框只查这一条会话线。
-    /// </summary>
-    public IReadOnlyList<MessageRow> Search(string term, string? channelNo = null,
-        string? senderId = null, int limit = 100)
-    {
-        var query = term?.Trim() ?? string.Empty;
-        if (query.Length == 0) return Array.Empty<MessageRow>();
-
-        // 条件只能是这两条，所以直接拼进语句；值一律参数绑定
-        var scope = (!string.IsNullOrWhiteSpace(channelNo) ? " AND channel_no = :channel_no" : "")
-                    + (!string.IsNullOrWhiteSpace(senderId) ? " AND sender_id = :sender_id" : "");
-        var useFts = query.Length >= TrigramMinTermChars;
-
-        lock (_gate)
-        {
-            using var cmd = Command(_db, null,
-                (useFts ? FtsSearchSql : LikeSearchSql) + scope + SearchTailSql);
-            if (useFts)
-            {
-                // 整串当短语进 trigram，双引号转义成两个双引号，不给它解析操作符的机会
-                cmd.Parameters.AddWithValue(":term", "\"" + query.Replace("\"", "\"\"") + "\"");
-            }
-            else
-            {
-                cmd.Parameters.AddWithValue(":pattern",
-                    "%" + query.ToLowerInvariant().Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
-            }
-
-            if (!string.IsNullOrWhiteSpace(channelNo)) cmd.Parameters.AddWithValue(":channel_no", channelNo);
-            if (!string.IsNullOrWhiteSpace(senderId)) cmd.Parameters.AddWithValue(":sender_id", senderId);
             cmd.Parameters.AddWithValue(":limit", limit);
             using var reader = cmd.ExecuteReader();
             return ReadMessages(reader);

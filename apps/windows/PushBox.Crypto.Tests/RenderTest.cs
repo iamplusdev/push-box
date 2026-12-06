@@ -310,21 +310,6 @@ public class MarkdownViewTest
     }
 
     [Fact]
-    public void HighlightingIsColorPlusBoldNotABackgroundWash()
-    {
-        Sta.Run(() =>
-        {
-            var runs = MarkdownView.Highlighted("阈值 100% 已超限", "阈值", Style, 15)
-                .Inlines.OfType<Run>().ToList();
-            Assert.Equal("阈值", runs[0].Text);
-            Assert.Same(Style.Highlight, runs[0].Foreground);
-            Assert.Equal(FontWeights.Bold, runs[0].FontWeight);
-            Assert.Null(runs[0].Background);
-            Assert.Equal(FontWeights.Normal, runs[1].FontWeight);
-        });
-    }
-
-    [Fact]
     public void AnEmptyParagraphStillRendersNothingRatherThanThrowing()
     {
         Sta.Run(() =>

@@ -298,36 +298,6 @@ public static class MarkdownView
     private static BlockUIContainer Embed(FrameworkElement child, Thickness margin) =>
         new() { Child = child, Padding = new Thickness(0), Margin = margin };
 
-    /// <summary>
-    /// §7.4 的命中高亮：刷主色 + 加粗，不是加背景色（Android 的 <c>highlighted</c> 就是这个样式）。
-    /// 范围来自 W11 的 <see cref="SearchText.HighlightRanges"/>：整串优先，再按空格分开的词补。
-    /// </summary>
-    public static TextBlock Highlighted(string text, string term, MarkdownStyle style, double size)
-    {
-        var block = new TextBlock
-        {
-            FontFamily = style.Body,
-            FontSize = size,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = style.Text
-        };
-        var ranges = SearchText.HighlightRanges(text, term);
-        var at = 0;
-        foreach (var (start, length) in ranges)
-        {
-            if (start > at) block.Inlines.Add(new Run(text.Substring(at, start - at)));
-            block.Inlines.Add(new Run(text.Substring(start, length))
-            {
-                Foreground = style.Highlight,
-                FontWeight = FontWeights.Bold
-            });
-            at = start + length;
-        }
-        if (at < text.Length) block.Inlines.Add(new Run(text.Substring(at)));
-        EmojiText.Substitute(block);
-        return block;
-    }
-
     private static FrameworkElement Quote(string value, MarkdownStyle style)
     {
         var row = new Grid();

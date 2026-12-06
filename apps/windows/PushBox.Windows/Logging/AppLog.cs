@@ -186,10 +186,6 @@ public static class AppLog
     public static void ToastFellBack(string exceptionType) =>
         Write(LogEventLevel.Warning, "通知走退路 {Type}", exceptionType);
 
-    /// <summary>§5.2 搜索的服务端那半被拒：本机那半照常出结果，所以只在日志里说明"另一半为什么没有"。</summary>
-    public static void SearchRefused(string code, string exceptionType) =>
-        Write(LogEventLevel.Warning, "服务端搜索被拒 {Code} {Type}", code, exceptionType);
-
     /// <summary>§5.2 展开全文没取回来：气泡那半截正文还在，那行按钮也还在，所以只留类型名（msg_id 都不必带）。</summary>
     public static void FulltextRefused(string exceptionType) =>
         Write(LogEventLevel.Warning, "全文回捞没成 {Type}", exceptionType);

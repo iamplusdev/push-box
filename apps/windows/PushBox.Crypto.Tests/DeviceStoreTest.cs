@@ -340,82 +340,6 @@ public sealed class DeviceStoreTest : IDisposable
     }
 
     [Fact]
-    public void SearchHitsTitleSummaryAndBody()
-    {
-        using var store = new DeviceStore(DbPath);
-        store.ApplyMessage(Msg(1, "in-title", title: "夜间备份任务", sender: "restic"));
-        store.ApplyMessage(Msg(2, "in-body", body: "POST /mnt 空间不足，请及时清理数据"));
-        store.ApplyMessage(Msg(3, "in-summary", summary: "摘要里提到回滚流程", sender: "cd"));
-        store.ApplyMessage(Msg(4, "ascii", body: "Disk FULL on /var", sender: "node"));
-
-        Assert.Equal("in-title", Assert.Single(store.Search("夜间备份")).MsgId);
-        Assert.Equal("in-body", Assert.Single(store.Search("空间不足")).MsgId);
-        Assert.Equal("in-summary", Assert.Single(store.Search("回滚流程")).MsgId);
-        // trigram 默认大小写不敏感，和 LIKE 分支的 lower() 口径一致
-        Assert.Equal("ascii", Assert.Single(store.Search("disk full")).MsgId);
-        Assert.Empty(store.Search("没有这个词的内容"));
-    }
-
-    [Fact]
-    public void ShortTermsFallBackToLikeBecauseTrigramSlicesThreeChars()
-    {
-        using var store = new DeviceStore(DbPath);
-        store.ApplyMessage(Msg(1, "hit", body: "备份失败：目标盘只读"));
-        store.ApplyMessage(Msg(2, "miss", body: "一切正常"));
-
-        // 与 §3.2 服务端 ngram(2) + LIKE 兜底同一个道理：短词进不了分词索引
-        Assert.Equal("hit", Assert.Single(store.Search("备份")).MsgId);
-        Assert.Equal("hit", Assert.Single(store.Search("只读")).MsgId);
-        Assert.Equal("hit", Assert.Single(store.Search("只读")).MsgId);
-        Assert.Empty(store.Search("不存在"));
-    }
-
-    [Fact]
-    public void AScopedSearchStaysInsideOneConversationLine()
-    {
-        using var store = new DeviceStore(DbPath);
-        store.ApplyMessage(Msg(1, "here", sender: "node", body: "本会话的 磁盘阈值 提示"));
-        store.ApplyMessage(Msg(2, "other-channel", channel: "91002203", sender: "node",
-            body: "别的频道的 磁盘阈值 提示"));
-        store.ApplyMessage(Msg(3, "other-sender", sender: "deploy", body: "同频道别的发送者的 磁盘阈值 提示"));
-
-        // §7.4 对话页那个"仅本会话"：两条 SQL 分支都得吃这个条件。LIKE 那条的三个 OR 不整体括号的话，
-        // AND 只管得住最后一个 OR 分支（SQL 里 AND 结合得比 OR 紧），短词查询就会把别的会话也捞出来
-        Assert.Equal("here", Assert.Single(store.Search("磁盘阈值", "83271504", "node")).MsgId);
-        Assert.Equal("here", Assert.Single(store.Search("阈值", "83271504", "node")).MsgId);
-        // 只给频道不给发送者 = 这个频道下所有会话线
-        Assert.Equal(2, store.Search("磁盘阈值", "83271504").Count);
-        Assert.Equal(3, store.Search("磁盘阈值").Count);
-    }
-
-    [Fact]
-    public void TombstonedRowsDisappearFromTheIndex()
-    {
-        using var store = new DeviceStore(DbPath);
-        store.ApplyMessage(Msg(1, "keep", body: "保留的正文内容"));
-        store.ApplyMessage(Msg(2, "drop", body: "待删的正文内容"));
-        Assert.Equal(2, store.Search("正文内容").Count);
-
-        store.ApplyTombstone(Tombstone("{\"t\":\"tombstone\",\"id\":\"drop\",\"deleted_at\":3}"));
-        Assert.Equal("keep", Assert.Single(store.Search("正文内容")).MsgId);
-    }
-
-    [Fact]
-    public void WildcardsInTheQueryAreMatchedLiterally()
-    {
-        using var store = new DeviceStore(DbPath);
-        store.ApplyMessage(Msg(1, "literal", body: "字面量 100% 覆盖与 a_b 变量"));
-        store.ApplyMessage(Msg(2, "other", body: "百分之 90 覆盖"));
-
-        // 单字符走 LIKE 分支：这两个查询要是没转义，% 和 _ 会当成通配符把两行都捞出来
-        Assert.Equal("literal", Assert.Single(store.Search("%")).MsgId);
-        Assert.Equal("literal", Assert.Single(store.Search("_")).MsgId);
-        // 三个字符以上走 trigram，那里本来就没有通配符语义
-        Assert.Equal("literal", Assert.Single(store.Search("100% ")).MsgId);
-        Assert.Equal("literal", Assert.Single(store.Search("a_b")).MsgId);
-    }
-
-    [Fact]
     public void BodyIsPlaintextLocallyButNoCredentialEverLandsInThisFile()
     {
         using var store = new DeviceStore(DbPath);
@@ -554,12 +478,10 @@ public sealed class DeviceStoreTest : IDisposable
         Assert.Equal(5, undo.Messages.Count);
         Assert.Empty(store.Conversations());
         Assert.Empty(Ids(store));
-        // 正文走了，索引跟着走（外部内容表的 delete 触发器），否则搜得到却点不开
-        Assert.Empty(store.Search("条正文"));
 
         store.RestoreConversation(undo);
 
-        Assert.Equal(5, store.Search("条正文").Count);
+        Assert.Equal(5, Ids(store).Count());
         var conversation = Assert.Single(store.Conversations());
         // 聚合是从消息现算的，票上带的那份一概不信
         Assert.Equal(5L, conversation.LastSeq);

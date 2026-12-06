@@ -161,23 +161,22 @@ catch (Exception e)
 
 // ⑧ W11 的签名搜索：这一发的 query 里有中文、空格、% 和 &，转义后逐字节进 canonical 才验得过签。
 // & 是最要紧的那个字符——它同时是 query 的分隔符，服务端 getQueryString() 拿到的是转义形态，
-// 我们要是先拼未转义的串再签名，这两发都会变成 401。
+// 我们要是先拼未转义的串再签名，这两发都会变成 401。客户端本机那条搜索已经撤掉（D17），
+// 这里只验服务端 /search 这一层还认我们的签名。
 try
 {
-    var search = new SearchService(dbA, storeA, new DeviceClient());
-    var odd = await search.SearchAsync("体检 100%&阈值 空间不足", Channel, Sender);
-    var hit = await search.SearchAsync("体检", Channel, Sender);
+    var client = new DeviceClient();
+    var odd = await client.SearchAsync(pc, "体检 100%&阈值 空间不足", Channel, Sender);
+    var hit = await client.SearchAsync(pc, "体检", Channel, Sender);
     // 服务端返 0 条不是"搜索坏了"：这个 Space 是本次体检刚建出来的，服务端从来没有过这三条消息，
-    // 它们只在本地库里——验收①"未缓存的历史消息能被搜到"的另一半（服务端真有内容）由单测的假服务端覆盖。
-    checks.Result("⑧ 带中文与 %& 的签名搜索被服务端原样验签通过，且本地那半没被合并掉",
-        odd.Error is null && odd.Server.Count == 0 && hit.Error is null
-            && hit.Local.Count == 3 && hit.Server.Count == 0,
-        $"怪词那发 本地 {odd.Local.Count} / 服务端 {odd.Server.Count}（{(odd.Error ?? "服务端认了")}），"
-        + $"「体检」那发 本地 {hit.Local.Count} / 服务端 {hit.Server.Count}（{(hit.Error ?? "服务端认了")}）");
+    // 它们只在本地库里；能拿到空页本身就说明这一发签过了——签不对是 401 异常，走不进这里。
+    checks.Result("⑧ 带中文与 %& 的签名搜索被服务端原样验签通过",
+        odd.Hits.Count == 0 && hit.Hits.Count == 0,
+        $"怪词那发 服务端 {odd.Hits.Count} 条（没炸就是签过了），「体检」那发 服务端 {hit.Hits.Count} 条");
 }
 catch (Exception e)
 {
-    checks.Fail("⑧ 带中文与 %& 的签名搜索被服务端原样验签通过，且本地那半没被合并掉", e);
+    checks.Fail("⑧ 带中文与 %& 的签名搜索被服务端原样验签通过", e);
 }
 
 // ⑨⑩ W14 的两发 DELETE：这一层只有真服务端能给——单测里的 canonical 是我们自己算的，
