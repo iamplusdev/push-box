@@ -62,8 +62,8 @@ PrivilegesRequired=lowest
 ; sha256 前 12 位（InstanceHandoff.KeyOf，为的是开发实例和装机实例互不挡路），换个目录就是另一个名字，
 ; 把它写死在脚本里等于骗人。而"要替换的文件正被占用"是事实本身，Inno 据此找进程比按名字猜准。
 CloseApplications=yes
-; 装完不自动重启被关掉的那个实例：升级后第一次启动要把新的 AUMID/协议路径重写一遍（App.OnStartup 里那几行），
-; 让使用者自己点。
+; 装完不自动重启被关掉的那个实例：升级后第一次启动要把新的 AUMID/协议路径重写一遍（App.OnStartup 里那几行）。
+; 应用内升级那条路由 [Run] 里的第二条自己拉回托盘（不带主窗），交互安装仍交给使用者点"立即启动"。
 RestartApplications=no
 
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -134,6 +134,12 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchDescription}"; \
     Flags: postinstall nowait skipifsilent
 
+; 应用内升级（设置里点"下载并安装"→ UpdateClient 拉起本安装包）装完把应用拉回托盘：
+; 只有那条路会带 PUSHBOX_RELAUNCH=tray（见 UpdateClient.InstallerStartInfo），--tray 让主窗先不露脸。
+; CI 与手工 /VERYSILENT 没有这个变量，干净机器验收不会凭空多一个托盘进程。
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--tray"; Flags: nowait; \
+    Check: RelaunchAfterUpdate
+
 [UninstallDelete]
 ; 运行期不往 {app} 写任何东西（库、日志、缓存、设置全在 %LOCALAPPDATA%\PushBox），所以这里没有要清的。
 
@@ -153,6 +159,13 @@ var
 begin
   App := Lowercase(ExpandConstant('{app}'));
   Result := (App <> '') and (Pos(App, Lowercase(Value)) > 0);
+end;
+
+/// <summary>应用内升级才带这个环境变量（UpdateClient.InstallerStartInfo 设的）。
+/// 交互安装与 CI 的 /VERYSILENT 都没有它，所以 [Run] 的第二条不会在那些路上多起一个进程。</summary>
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := CompareText(GetEnv('PUSHBOX_RELAUNCH'), 'tray') = 0;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

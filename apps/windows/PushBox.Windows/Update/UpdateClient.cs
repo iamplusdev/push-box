@@ -543,18 +543,32 @@ public sealed class UpdateClient
     /// <summary>
     /// 拉起 Inno 安装并交出退出权：<see cref="Process.Start"/> 之后立刻调用 <paramref name="beforeExit"/>
     /// （即 <c>App.ExitApp()</c>——它释放单实例 mutex、关库、冲日志），安装器才能覆盖正在运行的这份文件。
-    /// <c>/VERYSILENT</c> 对应"用户只在升级前确认那一次"，装完由设置页提示手动重启，
+    /// <c>/VERYSILENT</c> 对应"用户只在升级前确认那一次"，装完由安装脚本自己把应用拉回托盘
+    /// （带 <c>PUSHBOX_RELAUNCH=tray</c> 环境变量，见 installer/PushBox.iss 的 [Run]）。
     /// 不选 <c>/RESTARTAPPLICATIONS</c>：那会赶在旧进程还没让开 mutex 时就重开一份。
     /// </summary>
     public static void LaunchInstallAndExit(string installerPath, Action beforeExit)
     {
+        System.Diagnostics.Process.Start(InstallerStartInfo(installerPath));
+        beforeExit();
+    }
+
+    /// <summary>
+    /// 应用内升级要交给安装器的全部参数。<b>必须</b> <c>UseShellExecute = false</c>：
+    /// 走 ShellExecute 时 <see cref="ProcessStartInfo.Environment"/> 不会生效，安装脚本就看不到
+    /// "装完把应用拉回托盘"那一格了。安装包是 per-user 的（PrivilegesRequired=lowest），不需要提权。
+    /// </summary>
+    public static ProcessStartInfo InstallerStartInfo(string installerPath)
+    {
         var start = new ProcessStartInfo(installerPath)
         {
             Arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART",
-            UseShellExecute = true,
+            UseShellExecute = false,
             WorkingDirectory = Path.GetDirectoryName(installerPath) ?? ""
         };
-        System.Diagnostics.Process.Start(start);
-        beforeExit();
+        // 只给"应用自己发起的升级"开这一格：CI 的 /VERYSILENT 没有这个变量，干净机器验收不会多起一个进程。
+        // 用户拍的板是托盘静默——装完不该把主窗顶到人脸前。
+        start.Environment["PUSHBOX_RELAUNCH"] = "tray";
+        return start;
     }
 }

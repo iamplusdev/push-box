@@ -17,7 +17,7 @@
         </ResourceDictionary>
     </Window.Resources>
 
-    <!-- D32 的更新确认框：发现新版先问一句，点"下载并安装"才动手；装完让用户重启。
+    <!-- D32 的更新确认框：发现新版先问一句，点"下载并安装"才动手；静默装完由安装脚本把应用拉回托盘。
          自动检查与手动检查共用这一扇，保证两条路的"确认"长同一个样、只有一处下载/安装代码。 -->
     <StackPanel Margin="20,16,20,16">
         <TextBlock x:Name="Headline" FontSize="{x:Static controls:MarkdownStyle.BodySize}"

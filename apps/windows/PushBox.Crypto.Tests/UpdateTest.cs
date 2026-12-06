@@ -320,6 +320,21 @@ public sealed class UpdateTest : IDisposable
         Assert.False(File.Exists(dest + ".tmp"));
     }
 
+    // ---- 拉起安装 -------------------------------------------------------------------------------------
+
+    [Fact]
+    public void TheInstallerIsLaunchedSilentlyWithTheRelaunchMarker()
+    {
+        var start = UpdateClient.InstallerStartInfo(@"C:\Temp\updates\PushBox-Setup-9.9.9-win-x64.exe");
+
+        Assert.Contains("/VERYSILENT", start.Arguments);
+        Assert.Contains("/NORESTART", start.Arguments);
+        // ShellExecute 不吃 Environment：那样安装脚本就看不到"装完把应用拉回托盘"这一格了
+        Assert.False(start.UseShellExecute);
+        Assert.Equal("tray", start.Environment["PUSHBOX_RELAUNCH"]);
+        Assert.Equal(@"C:\Temp\updates", start.WorkingDirectory);
+    }
+
     // ---- 确认框上的那一格 ------------------------------------------------------------------------------
 
     /// <summary>存着的那一档要摆回控件上；换档立刻写回设置（不等人再点一次"下载"）。
