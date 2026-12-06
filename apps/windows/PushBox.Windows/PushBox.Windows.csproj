@@ -13,7 +13,7 @@
          app.manifest 里声明 PerMonitorV2 让 WPF 自己接 WM_DPICHANGED 重排，同时保留原来的 asInvoker。 -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- W15：日志的"启动 {Version}"与安装包的显示版本共用这一个号；改了它记得改 installer/PushBox.iss 里的默认值 -->
-    <Version>1.1.9</Version>
+    <Version>1.1.10</Version>
     <!-- 界面文案全在代码里是中文，WPF 自己的卫星资源只需要这两档中文加英文兜底。
          不写这一行时运行时会把 cs/de/es/fr/it/ja/ko/pl/pt-BR/ru/tr 十套也铺进安装目录，
          合计约 13 MB，而没有任何一处会去读它们。 -->
