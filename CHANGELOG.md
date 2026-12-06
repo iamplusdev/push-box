@@ -13,6 +13,7 @@
 
 > 起点：没有代理软件时直连 GitHub 常常连不上，用户给出一组加速镜像（ghfast.top / gh-proxy.com / bgithub.xyz / gitclone.com / ghproxy.net / github.akams.cn），要求两端内置、测速后自动选最快、全失败给明确提示，而且列表要能自己增删改。
 > 口径先定死：镜像一律用模板表达，`{url}` 占位整条原始地址、`{path}` 替换 `github.com/` 之后的部分，不做"随便拼域名"；六条全部内置，gitclone.com（只支持 git clone）与 github.akams.cn（目录页）默认禁用；每次检查/下载前并发探测所有可用源头，最快且可用的胜出，结果缓存 1 小时。
+> 补一条口径（同日）：**镜像加速＝直接连镜像**，代理那一档只作用于直连 GitHub 这条源；镜像请求不跟随系统代理、也不走自定义代理，否则"镜像能不能通"就测不出来，配了代理的人还会发现镜像反而更慢。
 
 ### 改了什么
 
@@ -21,10 +22,12 @@
 3. **Android 内核**：`UpdateMirrors.kt` 同款模型与模板校验；身份存储改用 `update_direct` + `update_mirrors` 两个键，旧 `update_source` / `update_source_prefix` 读时迁移、存时移除。`UpdateApi.check/download` 用 `coroutineScope + async` 并发探测，64 KB Range 测速、10 秒超时、1 小时内存缓存，失败汇总句与 Windows 同句式。
 4. **Android 设置页**：关于页更新网络改为开关 + 镜像表 + 行内编辑器（名称、模板实时校验、带 `{path}` 的模板强制不勾「兼查更新接口」）+ 测速 / 恢复默认；`SettingsViewModel` 用代号拦住过期探测结果，配置一动旧结果即作废。
 5. **文档与一致性**：用户手册两端"更新网络"段落按新界面重写；设计方案 D32 补镜像与测速口径；删掉 Windows 遗留的三档下拉映射（`UpdateSourceMode` 及其用例），代理改动也清空测速结果，与 Android 对齐。
+6. **镜像直连、代理只管直连 GitHub**：两端镜像候选一律强制直连（Windows `HandlerFor` 收到 `Direct` 即 `UseProxy=false`，Android 给 OkHttp 挂 `Proxy.NO_PROXY`），自定义/系统代理只落在直连 GitHub 那条候选上；设置页常驻一句"代理只作用于「允许直连 GitHub」这条源；镜像加速始终直连，不经过代理"，手册与 D32 同步写明。
 
 ### 用例与验证
 
 - Windows `dotnet test` **739/739**（比上轮少 1 条，删的是旧下拉映射的用例）。
+- 追加（镜像直连）：Windows `dotnet test` **740/740**，新增 `MirrorsBypassTheConfiguredProxyWhileDirectUsesIt`——注入自定义代理，断言直连候选拿到该代理、镜像候选拿到 `Direct`；Android JVM **106/106**，新增两条"代理配成死地址（127.0.0.1:1）镜像照样能查、能下载"；全量 instrumented **27/27**（Pixel_4_XL）。
 - Android JVM **104/104**，新增两组合成用例：`UpdateMirrorsTest`（模板展开、校验、旧设置迁移、JSON 往返）与 `UpdateApiSourcesTest`（本地 HttpServer 验"最快源胜出""坏源回退""全败汇总句""下载回退""测速标记"）。
 - Android instrumented（Pixel_4_XL）：`UpdateMirrorsUiTest` 4 条——内置清单与状态字、添加镜像、非法模板禁用保存、删除后恢复默认。
 - 全量 instrumented **27/27**（24 条既有 + 3 条新增）。跑全量时暴露并当场修掉两个既有问题：会话落库的 `ON CONFLICT … DO UPDATE` 在 Android 8–10 的 SQLite 上根本编不过（API 26–29 真机收消息即崩），改成事务内「先 UPDATE、0 行命中再 INSERT OR IGNORE」，新增 `ConversationBumpTest` 3 条守住与原 UPSERT 的等价语义；`cancelConversationLeavesOtherSendersAlone` 的 300ms 定长等待改成轮询至多 3 秒。
