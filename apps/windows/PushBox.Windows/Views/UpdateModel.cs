@@ -46,9 +46,9 @@ public sealed class UpdateModel
     public static ProxyChoice ProxyOf(ClientSettings settings) =>
         new(settings.UpdateProxy, settings.UpdateProxyAddress);
 
-    /// <summary>设置里那一档源 → 候选 URL（默认自动回退：直连失败再试内置镜像）。</summary>
-    public static UpdateSource SourceOf(ClientSettings settings) =>
-        new(settings.UpdateSource, settings.UpdateSourcePrefix);
+    /// <summary>设置里的直连开关 + 镜像表 → 一组候选源；测速选最快的那条由 <see cref="UpdateClient"/> 负责。</summary>
+    public static UpdateSources SourcesOf(ClientSettings settings) =>
+        new(settings.UpdateDirect, settings.UpdateMirrors);
 
     /// <summary>安装包落哪儿：与库、媒体缓存同根（<c>%LOCALAPPDATA%\PushBox\updates</c>），私有、不进漫游配置。
     /// 用真实文件名而不改名——Inno 的卸载信息里带着它，装完这份留着还能重装。</summary>
@@ -66,7 +66,7 @@ public sealed class UpdateModel
         {
             LastRelease = null;
             var current = Update.UpdateClient.CurrentVersion();
-            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourceOf(settings), ct)
+            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourcesOf(settings), ct)
                 .ConfigureAwait(false);
             var newer = Update.UpdateClient.IsNewer(latest, current);
             if (newer && latest.HasInstaller) LastRelease = latest;
@@ -93,7 +93,7 @@ public sealed class UpdateModel
         try
         {
             var dest = InstallerPathOf(latest.InstallerName);
-            await _client.DownloadAsync(latest.InstallerUrl!, dest, progress, ProxyOf(settings), SourceOf(settings), ct)
+            await _client.DownloadAsync(latest.InstallerUrl!, dest, progress, ProxyOf(settings), SourcesOf(settings), ct)
                 .ConfigureAwait(false);
             return Outcome<string>.Good(dest);
         }
@@ -135,7 +135,7 @@ public sealed class UpdateModel
         try
         {
             var current = Update.UpdateClient.CurrentVersion();
-            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourceOf(settings), ct)
+            var latest = await _client.CheckLatestAsync(ProxyOf(settings), SourcesOf(settings), ct)
                 .ConfigureAwait(false);
             return latest.HasInstaller && Update.UpdateClient.IsNewer(latest, current) ? latest : null;
         }

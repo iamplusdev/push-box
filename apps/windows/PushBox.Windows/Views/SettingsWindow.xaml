@@ -639,7 +639,7 @@
                                Visibility="Collapsed" TextWrapping="Wrap"
                                Text="填镜像前缀，形如 gh-proxy.com；下载时会拼成「前缀 + 原始地址」"
                                Foreground="{DynamicResource Fg.Secondary}" />
-                    <TextBlock Text="「自动回退」先直连 GitHub，连不上再依次试内置镜像；检查与下载共用这一档，消息收发不受影响。"
+                    <TextBlock Text="「自动回退」会把直连 GitHub 和已启用的镜像一起测速，检查与下载都走最快的那条；消息收发不受影响。"
                                Style="{DynamicResource Text.Label}" Margin="0,8,0,0" TextWrapping="Wrap"
                                Foreground="{DynamicResource Fg.Secondary}" />
 

@@ -274,7 +274,8 @@ internal sealed class FakeHandler : HttpMessageHandler
     {
         var body = request.Content?.ReadAsByteArrayAsync().GetAwaiter().GetResult() ?? Array.Empty<byte>();
         var recorded = new RecordedRequest(request, body);
-        Requests.Add(recorded);
+        // 更新源测速会并发打几条源，记录表也要能同时收
+        lock (Requests) Requests.Add(recorded);
         return _responder(recorded, ct);
     }
 }

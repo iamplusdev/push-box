@@ -1,4 +1,7 @@
+using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using PushBox.Windows.Themes;
 using PushBox.Windows.Update;
@@ -59,14 +62,14 @@ public sealed record ClientSettings
     /// <summary>自定义那一档的地址（<c>127.0.0.1:7890</c>）。写歪了不改档位，下载时按系统那一条走。</summary>
     public string UpdateProxyAddress { get; init; } = "";
 
-    /// <summary>
-    /// 更新走哪个源（默认自动回退）。没有代理软件时直连 GitHub 常常连不上：自动回退先直连，
-    /// 失败后依次试内置镜像（<see cref="Update.UpdateSource.BuiltInMirrors"/>），两者都只影响更新流量。
-    /// </summary>
-    public UpdateSourceMode UpdateSource { get; init; } = UpdateSourceMode.Auto;
+    /// <summary>更新时允不允许走 GitHub 直连。默认开：没有代理软件时它常常连不上，但它是唯一不依赖第三方的路。</summary>
+    public bool UpdateDirect { get; init; } = true;
 
-    /// <summary>自定义镜像前缀（<c>gh-proxy.com</c>）；拼法是前缀 + 原始 URL。填歪了按自动回退走，不拦检查。</summary>
-    public string UpdateSourcePrefix { get; init; } = "";
+    /// <summary>
+    /// 更新镜像表（默认六条内置，可增删改）。只影响检查更新与下载安装包，不碰消息连接。
+    /// 每次检查/下载会并发测速，选最快的一条；一小时内重复操作先走上次赢家。
+    /// </summary>
+    public IReadOnlyList<UpdateMirror> UpdateMirrors { get; init; } = Update.UpdateMirrors.Defaults;
 
     /// <summary>
     /// 主窗几何（<c>Views.WindowGeometry</c> 的五个数）。用可空是因为"没记过"和"记成 0,0"含义不同：
@@ -124,6 +127,7 @@ public sealed record ClientSettings
         }
 
         if (root.ValueKind != JsonValueKind.Object) return Defaults;
+        var (updateDirect, updateMirrors) = UpdateSourcesOf(root);
         return new ClientSettings
         {
             NotificationsEnabled = Bool(root, "notifications_enabled", Defaults.NotificationsEnabled),
@@ -136,8 +140,8 @@ public sealed record ClientSettings
             Theme = ThemeOf(root),
             UpdateProxy = ProxyModeOf(root),
             UpdateProxyAddress = Text(root, "update_proxy_address"),
-            UpdateSource = SourceModeOf(root),
-            UpdateSourcePrefix = Text(root, "update_source_prefix"),
+            UpdateDirect = updateDirect,
+            UpdateMirrors = updateMirrors,
             WindowLeft = Number(root, "window_left"),
             WindowTop = Number(root, "window_top"),
             WindowWidth = Number(root, "window_width"),
@@ -165,8 +169,16 @@ public sealed record ClientSettings
             ["theme"] = ThemeKey(Theme),
             ["update_proxy"] = ProxyKey(UpdateProxy),
             ["update_proxy_address"] = UpdateProxyAddress,
-            ["update_source"] = SourceKey(UpdateSource),
-            ["update_source_prefix"] = UpdateSourcePrefix,
+            ["update_direct"] = UpdateDirect,
+            ["update_mirrors"] = UpdateMirrors.Select(m => new Dictionary<string, object?>
+            {
+                ["id"] = m.Id,
+                ["name"] = m.Name,
+                ["template"] = m.Template,
+                ["for_api"] = m.ForApi,
+                ["enabled"] = m.Enabled,
+                ["note"] = m.Note
+            }).ToList(),
             // 没记过时写 null：读回来还是 null，不会被当成"窗口在 (0,0)"或"列宽 0"
             ["window_left"] = WindowLeft,
             ["window_top"] = WindowTop,
@@ -224,24 +236,60 @@ public sealed record ClientSettings
         _ => "system"
     };
 
-    /// <summary>认不出、缺项都回"自动回退"——那是没被人动过、也最可能救回一次检查的那一档。</summary>
-    private static UpdateSourceMode SourceModeOf(JsonElement root)
+    /// <summary>
+    /// 新格式直接读 <c>update_direct</c> + <c>update_mirrors</c>；老格式只有三档
+    /// <c>update_source</c>，按当时的语义翻过来：仅直连 = 关掉全部镜像，自定义 = 一条禁用直连的前缀镜像，
+    /// 自动回退/缺项 = 内置默认表。迁移只发生在读盘这一侧，下次保存就写成新格式。
+    /// </summary>
+    private static (bool Direct, IReadOnlyList<UpdateMirror> Mirrors) UpdateSourcesOf(JsonElement root)
     {
-        var text = Text(root, "update_source").Trim().ToLowerInvariant();
-        return text switch
+        if (root.TryGetProperty("update_mirrors", out var array) && array.ValueKind == JsonValueKind.Array)
+            return (Bool(root, "update_direct", true), MirrorsOf(array));
+
+        var legacy = Text(root, "update_source").Trim().ToLowerInvariant();
+        if (legacy == "direct")
+            return (true, Update.UpdateMirrors.DirectOnlyDefaults);
+        if (legacy == "custom")
         {
-            "direct" => UpdateSourceMode.Direct,
-            "custom" => UpdateSourceMode.Custom,
-            _ => UpdateSourceMode.Auto
-        };
+            var prefix = Text(root, "update_source_prefix");
+            if (UpdateMirror.NormalizePrefix(prefix) is { } normalized)
+                return (false, new[] { UpdateMirror.Custom(normalized) });
+        }
+
+        return (true, Update.UpdateMirrors.Defaults);
     }
 
-    private static string SourceKey(UpdateSourceMode mode) => mode switch
+    /// <summary>坏行只丢这一行，不把整张表退回默认；最多收 50 条，免得一份手改的文件把设置页撑爆。</summary>
+    private static IReadOnlyList<UpdateMirror> MirrorsOf(JsonElement array)
     {
-        UpdateSourceMode.Direct => "direct",
-        UpdateSourceMode.Custom => "custom",
-        _ => "auto"
-    };
+        var list = new List<UpdateMirror>();
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            index++;
+
+            var template = Text(item, "template").Trim();
+            var id = Text(item, "id").Trim();
+            if (id.Length == 0) id = "custom-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            while (!ids.Add(id))
+                id += "-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            var name = Text(item, "name").Trim();
+            if (name.Length == 0) name = "镜像 " + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            // {path} 换掉的是主机名，api.github.com 已经不在原地了：读盘时强制关掉，别让旧文件把它带进来
+            var forApi = Bool(item, "for_api", false)
+                         && template.Contains(UpdateMirror.UrlToken, StringComparison.Ordinal)
+                         && !template.Contains(UpdateMirror.PathToken, StringComparison.Ordinal);
+
+            list.Add(new UpdateMirror(id, name, template, forApi, Bool(item, "enabled", false), Text(item, "note")));
+            if (list.Count >= 50) break;
+        }
+
+        return list;
+    }
 
     private static string Text(JsonElement root, string name) =>
         root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String

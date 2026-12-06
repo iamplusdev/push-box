@@ -164,44 +164,104 @@ public sealed class UpdateTest : IDisposable
         Assert.Equal(3, SettingsModel.ProxyLabels.Count);
     }
 
-    // ---- 更新源（直连 / 自动回退 / 自定义前缀） ---------------------------------------------------------
+    // ---- 更新源（直连 + 可增删改的镜像表） --------------------------------------------------------------
+
+    private const string Asset =
+        "https://github.com/iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe";
+
+    private const string AssetPath =
+        "iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe";
 
     [Fact]
-    public void AutoSourceTriesDirectFirstThenBuiltInMirrors()
+    public void TheDefaultListSkipsMirrorsThatCannotServeReleaseAssets()
     {
-        var asset = "https://github.com/iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe";
-        Assert.Equal(new[] { asset, "https://gh-proxy.com/" + asset, "https://ghfast.top/" + asset },
-            new UpdateSource(UpdateSourceMode.Auto).UrlsFor(asset));
+        var urls = UpdateSources.Default.Candidates(Asset, forApi: false).Select(c => c.Url).ToArray();
 
-        // 检查那条是 api.github.com：ghfast 不转发 api，不该白试一次
-        var api = UpdateClient.ReleasesUrl;
-        Assert.Equal(new[] { api, "https://gh-proxy.com/" + api },
-            new UpdateSource(UpdateSourceMode.Auto).UrlsFor(api));
+        Assert.Equal(new[]
+        {
+            Asset,
+            "https://gh-proxy.com/" + Asset,
+            "https://ghfast.top/" + Asset,
+            "https://ghproxy.net/" + Asset,
+            "https://bgithub.xyz/" + AssetPath
+        }, urls);
+
+        // gitclone 只认 git clone，akams 是导航站：都摆着但默认不参与
+        Assert.DoesNotContain(urls, u => u.Contains("gitclone.com"));
+        Assert.DoesNotContain(urls, u => u.Contains("github.akams.cn"));
     }
 
     [Fact]
-    public void DirectAndCustomSourcesAreExplicit()
+    public void AnApiCheckOnlyAsksSourcesThatForwardTheApi()
+    {
+        var api = UpdateClient.ReleasesUrl;
+        var urls = UpdateSources.Default.Candidates(api, forApi: true).Select(c => c.Url).ToArray();
+
+        Assert.Equal(new[]
+        {
+            api,
+            "https://gh-proxy.com/" + api,
+            "https://ghproxy.net/" + api
+        }, urls);
+    }
+
+    [Fact]
+    public void ATemplateNeedsExactlyOnePlaceholderAndMustExpandToHttp()
+    {
+        Assert.True(UpdateMirror.IsValidTemplate("https://gh-proxy.com/{url}", true, out _));
+        Assert.True(UpdateMirror.IsValidTemplate("https://bgithub.xyz/{path}", false, out _));
+
+        Assert.False(UpdateMirror.IsValidTemplate("https://gh-proxy.com/", false, out var missing));
+        Assert.Contains("{url}", missing);
+        Assert.False(UpdateMirror.IsValidTemplate("https://x/{url}{path}", false, out _));
+        Assert.False(UpdateMirror.IsValidTemplate("https://x/{repo}", false, out _));
+        Assert.False(UpdateMirror.IsValidTemplate("ftp://x/{url}", false, out _));
+
+        // 换主机名的模板接不住 api.github.com，不能勾成检查源
+        Assert.False(UpdateMirror.IsValidTemplate("https://bgithub.xyz/{path}", true, out _));
+    }
+
+    [Fact]
+    public void APathTemplateOnlyWorksOnGithubUrls()
+    {
+        var path = new UpdateMirror("b", "b", "https://bgithub.xyz/{path}", false, true);
+        Assert.Equal("https://bgithub.xyz/" + AssetPath, path.Expand(Asset));
+        Assert.Null(path.Expand("https://example.com/a/b.exe"));
+    }
+
+    [Fact]
+    public void DirectOnlyAndABrokenCustomPrefixStayExplicit()
     {
         var url = "https://github.com/a/b/setup.exe";
-        Assert.Equal(new[] { url }, new UpdateSource(UpdateSourceMode.Direct).UrlsFor(url));
+        Assert.Empty(new UpdateSources(false, Array.Empty<UpdateMirror>()).Candidates(url, false));
+        Assert.Equal(new[] { url }, UpdateSources.DirectOnly.Candidates(url, false).Select(c => c.Url));
 
         // 只填域名也行，斜杠会补齐
-        Assert.Equal(new[] { "https://gh-proxy.com/" + url },
-            new UpdateSource(UpdateSourceMode.Custom, " gh-proxy.com ").UrlsFor(url));
+        var custom = UpdateMirror.Custom(" gh-proxy.com ");
+        Assert.True(custom.Enabled);
+        Assert.Equal("https://gh-proxy.com/{url}", custom.Template);
 
-        // 填歪了（把端口当主机）就退回自动回退，而不是拼出一个指向陌生主机的地址
-        Assert.Equal(new UpdateSource(UpdateSourceMode.Auto).UrlsFor(url),
-            new UpdateSource(UpdateSourceMode.Custom, "7890").UrlsFor(url));
+        // 填歪了（把端口当主机）就禁用这条，不再拼一个指向陌生主机的地址
+        Assert.False(UpdateMirror.Custom("7890").Enabled);
     }
 
     [Fact]
     public void TheSourceDropdownIndexAndTheModeMapBothWays()
     {
-        foreach (var mode in new[] { UpdateSourceMode.Auto, UpdateSourceMode.Direct, UpdateSourceMode.Custom })
+        foreach (var mode in new[] { SettingsModel.UpdateSourceMode.Auto,
+                     SettingsModel.UpdateSourceMode.Direct, SettingsModel.UpdateSourceMode.Custom })
             Assert.Equal(mode, SettingsModel.SourceModeOf(SettingsModel.SourceModeIndexOf(mode)));
 
-        Assert.Equal(UpdateSourceMode.Auto, SettingsModel.SourceModeOf(-1));
+        Assert.Equal(SettingsModel.UpdateSourceMode.Auto, SettingsModel.SourceModeOf(-1));
         Assert.Equal(3, SettingsModel.SourceLabels.Count);
+
+        Assert.Equal(SettingsModel.UpdateSourceMode.Direct,
+            SettingsModel.SourceModeOf(new ClientSettings { UpdateMirrors = UpdateMirrors.DirectOnlyDefaults }));
+        Assert.Equal(SettingsModel.UpdateSourceMode.Custom, SettingsModel.SourceModeOf(new ClientSettings
+        {
+            UpdateDirect = false,
+            UpdateMirrors = new[] { UpdateMirror.Custom("gh-proxy.com") }
+        }));
     }
 
     [Fact]
@@ -209,32 +269,92 @@ public sealed class UpdateTest : IDisposable
     {
         var handler = new FakeHandler(request =>
         {
-            var uri = request.Message.RequestUri!;
-            if (uri.Host == "api.github.com") throw new HttpRequestException("连不上");
+            if (request.Message.RequestUri!.Host == "api.github.com")
+                throw new HttpRequestException("连不上");
             return Support.Reply(HttpStatusCode.OK, ReleasesJson);
         });
-        var client = new UpdateClient(new HttpClient(handler));
+        var client = new UpdateClient(new HttpClient(handler), sourceCacheTtl: TimeSpan.Zero);
 
         var latest = await client.CheckLatestAsync(new ProxyChoice(UpdateProxyMode.Direct),
-            new UpdateSource(UpdateSourceMode.Auto));
+            SourcesWithGhProxy());
 
         Assert.Equal("9.9.9", latest.Version);
         Assert.Equal(2, handler.Requests.Count);
-        Assert.Equal("api.github.com", handler.Requests[0].Message.RequestUri!.Host);
-        Assert.Equal("gh-proxy.com", handler.Requests[1].Message.RequestUri!.Host);
+        Assert.Equal(new[] { "api.github.com", "gh-proxy.com" },
+            handler.Requests.Select(r => r.Message.RequestUri!.Host)
+                .OrderBy(h => h, StringComparer.Ordinal).ToArray());
+    }
+
+    /// <summary>并发测速：直连能回合法 JSON 但慢，镜像快——选的是镜像那条，不是先到的那条。</summary>
+    [Fact]
+    public async Task TheFastestValidSourceWinsInsteadOfTheFirstOne()
+    {
+        var handler = new FakeHandler(async (request, ct) =>
+        {
+            if (request.Message.RequestUri!.Host == "api.github.com")
+            {
+                await Task.Delay(120, ct);
+                return Support.Reply(HttpStatusCode.OK, ReleasesJson);
+            }
+
+            await Task.Delay(5, ct);
+            return Support.Reply(HttpStatusCode.OK, ReleasesJson.Replace("9.9.9", "8.8.8"));
+        });
+        var client = new UpdateClient(new HttpClient(handler), sourceCacheTtl: TimeSpan.Zero);
+
+        var latest = await client.CheckLatestAsync(null, SourcesWithGhProxy());
+
+        Assert.Equal("8.8.8", latest.Version);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    /// <summary>赢家记一小时：第二次检查只打它，不再把整套候选重新测一遍。</summary>
+    [Fact]
+    public async Task AChosenSourceIsReusedInsteadOfProbingEverythingAgain()
+    {
+        var mirror = new UpdateMirror("cache-probe", "cache.example",
+            $"https://cache-{Guid.NewGuid():N}.example/{{url}}", true, true);
+        var sources = new UpdateSources(true, new[] { mirror });
+        var handler = new FakeHandler(async (request, ct) =>
+        {
+            if (request.Message.RequestUri!.Host == "api.github.com")
+                await Task.Delay(80, ct);
+            else
+                await Task.Delay(5, ct);
+            return Support.Reply(HttpStatusCode.OK, ReleasesJson.Replace("9.9.9", "8.8.8"));
+        });
+        var client = new UpdateClient(new HttpClient(handler));
+
+        await client.CheckLatestAsync(null, sources);
+        Assert.Equal(2, handler.Requests.Count);
+
+        handler.Requests.Clear();
+        var second = await client.CheckLatestAsync(null, sources);
+
+        Assert.Single(handler.Requests);
+        var host = handler.Requests[0].Message.RequestUri!.Host;
+        Assert.StartsWith("cache-", host);
+        Assert.EndsWith(".example", host);
+        Assert.Equal("8.8.8", second.Version);
     }
 
     [Fact]
-    public async Task TheCheckStopsAtTheFirstSourceThatWorks()
+    public async Task WhenEverySourceFailsTheMessageNamesTheWholeSetOnce()
     {
-        var handler = new FakeHandler(_ => Support.Reply(HttpStatusCode.OK, ReleasesJson));
-        var client = new UpdateClient(new HttpClient(handler));
+        var handler = new FakeHandler(_ => throw new HttpRequestException("连不上"));
+        var client = new UpdateClient(new HttpClient(handler), sourceCacheTtl: TimeSpan.Zero);
 
-        await client.CheckLatestAsync(null, new UpdateSource(UpdateSourceMode.Auto));
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.CheckLatestAsync(null, SourcesWithGhProxy()));
 
-        // 直连就成，不该为了"备份"再打两次镜像
-        Assert.Single(handler.Requests);
+        Assert.Contains("直连与 1 个镜像", error.Message);
+        Assert.Contains("最后：gh-proxy.com", error.Message);
     }
+
+    private static UpdateSources SourcesWithGhProxy() => new(true, new[]
+    {
+        new UpdateMirror("gh-proxy", "gh-proxy.com", "https://gh-proxy.com/{url}", true, true)
+    });
 
     private const string ReleasesJson = """
         [{"tag_name":"windows-v9.9.9","body":"notes","assets":[{"name":"PushBox-Setup-9.9.9-win-x64.exe","browser_download_url":"https://github.com/iamplusdev/push-box/releases/download/windows-v9.9.9/PushBox-Setup-9.9.9-win-x64.exe","size":123456}]}]
@@ -304,20 +424,47 @@ public sealed class UpdateTest : IDisposable
         var client = new UpdateClient(downloadClient: _ => new HttpClient(new FakeHandler(request =>
         {
             var host = request.Message.RequestUri!.Host;
-            calls.Add(host);
+            lock (calls) calls.Add(host);
             // 直连 GitHub 连不上；镜像拿得到同一个包
             if (host == "github.com") throw new HttpRequestException("连不上");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
-        })));
+        })), sourceCacheTtl: TimeSpan.Zero);
         var dest = Path.Combine(_dir, "PushBox-Setup-9.9.9-win-x64.exe");
 
         await client.DownloadAsync(
             "https://github.com/iamplusdev/push-box/releases/download/v/PushBox-Setup-9.9.9-win-x64.exe",
-            dest, null, null, new UpdateSource(UpdateSourceMode.Auto));
+            dest, null, null, SourcesWithGhProxy());
 
-        Assert.Equal(new[] { "github.com", "gh-proxy.com" }, calls);
+        // 直连探测失败 → 镜像探测成功 → 镜像正式下载
+        Assert.Equal("github.com", calls[0]);
+        Assert.Equal("gh-proxy.com", calls[^1]);
+        Assert.Contains("gh-proxy.com", calls);
         Assert.True(File.Exists(dest));
         Assert.False(File.Exists(dest + ".tmp"));
+    }
+
+    /// <summary>下载也按测速顺序：两条都能拿到包时，64KB 先读完的那条负责正式下载。</summary>
+    [Fact]
+    public async Task TheDownloadGoesThroughTheFastestProbe()
+    {
+        var bytes = new byte[300_000];
+        var calls = new List<(string Host, bool Ranged)>();
+        var client = new UpdateClient(downloadClient: _ => new HttpClient(new FakeHandler(async (request, ct) =>
+        {
+            var host = request.Message.RequestUri!.Host;
+            var ranged = request.Message.Headers.Range != null;
+            lock (calls) calls.Add((host, ranged));
+            await Task.Delay(host == "github.com" ? 80 : 5, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        })), sourceCacheTtl: TimeSpan.Zero);
+        var dest = Path.Combine(_dir, "PushBox-Setup-9.9.9-win-x64.exe");
+
+        await client.DownloadAsync(
+            "https://github.com/iamplusdev/push-box/releases/download/v/PushBox-Setup-9.9.9-win-x64.exe",
+            dest, null, null, SourcesWithGhProxy());
+
+        Assert.Equal("gh-proxy.com", Assert.Single(calls.Where(c => !c.Ranged)).Host);
+        Assert.True(File.Exists(dest));
     }
 
     // ---- 拉起安装 -------------------------------------------------------------------------------------

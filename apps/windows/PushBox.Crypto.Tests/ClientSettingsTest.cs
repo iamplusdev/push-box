@@ -65,7 +65,11 @@ public sealed class ClientSettingsTest : IDisposable
         };
         written.Save(_dir);
 
-        Assert.Equal(written, ClientSettings.Load(_dir));
+        var loaded = ClientSettings.Load(_dir);
+        // record 的相等按引用比镜像表，集合内容单独比
+        Assert.Equal(written with { UpdateMirrors = Array.Empty<UpdateMirror>() },
+            loaded with { UpdateMirrors = Array.Empty<UpdateMirror>() });
+        Assert.Equal(written.UpdateMirrors, loaded.UpdateMirrors);
     }
 
     [Fact]
@@ -201,24 +205,70 @@ public sealed class ClientSettingsTest : IDisposable
         Assert.Equal(UpdateProxyMode.System, ClientSettings.Load(_dir).UpdateProxy);
     }
 
-    /// <summary>镜像那一档同样是机器的属性：这台机器直连不通 GitHub，下次升级还得走同一个前缀。
-    /// 缺项或拼错回"自动回退"——那是没被动过、也最可能救回一次检查的那一档。</summary>
+    /// <summary>镜像表同样是机器的属性：这台机器直连不通 GitHub，下次升级还得走同一张表。</summary>
     [Fact]
-    public void TheUpdateSourceSurvivesARoundTrip()
+    public void TheUpdateMirrorsSurviveARoundTrip()
     {
         new ClientSettings
         {
-            UpdateSource = UpdateSourceMode.Custom,
-            UpdateSourcePrefix = "gh-proxy.com"
+            UpdateDirect = false,
+            UpdateMirrors = new[]
+            {
+                new UpdateMirror("mine", "我的镜像", "https://mirror.example/{url}", true, true, "公司内网"),
+                new UpdateMirror("other", "另一个", "https://other.example/{path}", false, false)
+            }
         }.Save(_dir);
 
         var loaded = ClientSettings.Load(_dir);
-        Assert.Equal(UpdateSourceMode.Custom, loaded.UpdateSource);
-        Assert.Equal("gh-proxy.com", loaded.UpdateSourcePrefix);
+        Assert.False(loaded.UpdateDirect);
+        Assert.Equal(2, loaded.UpdateMirrors.Count);
+        Assert.Equal(new UpdateMirror("mine", "我的镜像", "https://mirror.example/{url}", true, true, "公司内网"),
+            loaded.UpdateMirrors[0]);
+        Assert.Equal("other", loaded.UpdateMirrors[1].Id);
 
-        Assert.Equal(UpdateSourceMode.Auto, ClientSettings.Defaults.UpdateSource);
+        // 没存过就用内置六条，直连默认开
+        Assert.True(ClientSettings.Defaults.UpdateDirect);
+        Assert.Equal(UpdateMirrors.Defaults, ClientSettings.Defaults.UpdateMirrors);
+    }
+
+    /// <summary>老文件只有三档 update_source：按当时的语义翻过来，读出去之后再保存就是新格式。</summary>
+    [Fact]
+    public void TheLegacySourceChoiceMigratesToTheMirrorList()
+    {
+        File.WriteAllText(ClientSettings.FilePathIn(_dir), "{\"update_source\":\"direct\"}");
+        var direct = ClientSettings.Load(_dir);
+        Assert.True(direct.UpdateDirect);
+        Assert.All(direct.UpdateMirrors, m => Assert.False(m.Enabled));
+
+        File.WriteAllText(ClientSettings.FilePathIn(_dir),
+            "{\"update_source\":\"custom\",\"update_source_prefix\":\"gh-proxy.com\"}");
+        var custom = ClientSettings.Load(_dir);
+        Assert.False(custom.UpdateDirect);
+        var only = Assert.Single(custom.UpdateMirrors);
+        Assert.True(only.Enabled);
+        Assert.Equal("https://gh-proxy.com/{url}", only.Template);
+
         File.WriteAllText(ClientSettings.FilePathIn(_dir), "{\"update_source\":\"ftp\"}");
-        Assert.Equal(UpdateSourceMode.Auto, ClientSettings.Load(_dir).UpdateSource);
+        var auto = ClientSettings.Load(_dir);
+        Assert.True(auto.UpdateDirect);
+        Assert.Equal(UpdateMirrors.Defaults, auto.UpdateMirrors);
+    }
+
+    /// <summary>手改坏一行只丢这一行，别让整份设置退回默认；{path} 模板也不许冒充能查 API。</summary>
+    [Fact]
+    public void ABrokenMirrorRowIsDroppedWithoutLosingTheRest()
+    {
+        File.WriteAllText(ClientSettings.FilePathIn(_dir), """
+            {"update_mirrors":[
+              {"id":"good","name":"好的","template":"https://good.example/{url}","enabled":true},
+              {"id":"api-path","name":"路径","template":"https://path.example/{path}","for_api":true,"enabled":true},
+              "not an object"
+            ]}
+            """);
+
+        var loaded = ClientSettings.Load(_dir);
+        Assert.Equal(2, loaded.UpdateMirrors.Count);
+        Assert.False(loaded.UpdateMirrors[1].ForApi);
     }
 
     [Fact]

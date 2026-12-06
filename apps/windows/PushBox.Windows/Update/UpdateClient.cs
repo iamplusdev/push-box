@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -112,65 +114,6 @@ public sealed record ProxyChoice(UpdateProxyMode Mode = UpdateProxyMode.System, 
     public Uri? Endpoint => AddressOf(Address);
 }
 
-/// <summary>更新走哪条路：直连 GitHub、自动回退（直连失败再依次试内置镜像），或手动锁一个自定义前缀。</summary>
-public enum UpdateSourceMode
-{
-    Auto,
-    Direct,
-    Custom
-}
-
-/// <summary>
-/// 一次下载的"源"口径。前缀的拼法就是 <c>前缀 + 原始 URL</c>——gh-proxy 这类转发服务的约定。
-/// 传 <c>null</c> 表示<b>不启用回退</b>：只直连一次，失败就报。设置里那一档（默认自动回退）由调用方显式给出，
-/// 用例与老调用方拿到的仍是原来的语义。
-/// </summary>
-public sealed record UpdateSource(UpdateSourceMode Mode = UpdateSourceMode.Auto, string Prefix = "")
-{
-    /// <summary>
-    /// 内置镜像，按"值得先试"的顺序。两个都是前缀转发：gh-proxy 连 api.github.com 的 releases 接口也转发；
-    /// ghfast 只代理资产下载（api 那条会 403），所以检查这条路它不参与。
-    /// 2026-12-06 本机无代理探针：gh-proxy 两跳都 200/206，ghfast 资产 206。
-    /// </summary>
-    public static readonly IReadOnlyList<(string Prefix, bool Api)> BuiltInMirrors = new[]
-    {
-        ("https://gh-proxy.com/", true),
-        ("https://ghfast.top/", false)
-    };
-
-    /// <summary>按这一档给出候选 URL，返回顺序就是尝试顺序，至少一条。</summary>
-    public IReadOnlyList<string> UrlsFor(string url)
-    {
-        if (Mode == UpdateSourceMode.Direct) return new[] { url };
-        if (Mode == UpdateSourceMode.Custom && Normalize(Prefix) is { } prefix) return new[] { prefix + url };
-
-        // 自动回退（自定义前缀填歪了也退回这一档）：直连优先，镜像只是连不上时的第二条路
-        var api = Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                  && uri.Host.EndsWith("api.github.com", StringComparison.OrdinalIgnoreCase);
-        var list = new List<string> { url };
-        foreach (var (mirror, apiCapable) in BuiltInMirrors)
-            if (!api || apiCapable) list.Add(mirror + url);
-        return list;
-    }
-
-    /// <summary>自定义前缀归一成 <c>https://host/</c>：允许只填域名，斜杠带不带都行。
-    /// 必须解析出带点的主机名——把 "7890" 拼进去只会得到一个指向陌生主机的地址，不拦下来就是给用户挖坑。</summary>
-    public static string? Normalize(string? prefix)
-    {
-        var value = (prefix ?? "").Trim();
-        if (value.Length == 0) return null;
-        // 光一串数字（"7890"）既不像主机也不该被 Uri 当成 IP 收下——先挡在归一之前
-        if (!value.Contains('.') && !value.Contains(':')) return null;
-        if (!value.Contains("://", StringComparison.Ordinal)) value = "https://" + value;
-        if (!value.EndsWith("/", StringComparison.Ordinal)) value += "/";
-        return Uri.TryCreate(value, UriKind.Absolute, out var uri)
-               && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-               && uri.Host.Contains('.')
-            ? value
-            : null;
-    }
-}
-
 /// <summary>
 /// 更新检查的独立走法：<b>公开 https 的 GitHub API</b>，与用户在设置里填的那台业务服务器毫无关系，
 /// 因此它不进密封盒、不带 Authorization、也不复用 <see cref="DeviceClient"/> 的签名链——
@@ -198,8 +141,18 @@ public sealed class UpdateClient
     private const string InstallerPrefix = "PushBox-Setup-";
     private const string InstallerArch = "win-x64";
 
+    /// <summary>下载测速只读这么多字节：够看出握手与吞吐，又不至于把整包拉两遍。</summary>
+    private const int ProbeBytes = 64 * 1024;
+
+    /// <summary>一条源测不通就换下一条，不让一个慢镜像把"检查更新"按在那里几十秒。</summary>
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>命中过的源记这么久：一小时内重复检查/下载先走它，网络变了再退回全量测速。</summary>
+    private static readonly TimeSpan DefaultSourceCacheTtl = TimeSpan.FromHours(1);
+
     private readonly HttpClient? _http;
     private readonly TimeSpan _checkTimeout;
+    private readonly TimeSpan _sourceCacheTtl;
 
     /// <summary>下载用的客户端按代理口径现造：同一个 <see cref="HttpClientHandler"/> 不能改代理再复用
     /// （改了也不会对已建的连接生效），而用户完全可能"这一把直连、下一把挂代理"地重试。
@@ -207,13 +160,15 @@ public sealed class UpdateClient
     private readonly Func<ProxyChoice?, HttpClient> _downloadClient;
 
     public UpdateClient(HttpClient? http = null, TimeSpan? checkTimeout = null,
-        Func<ProxyChoice?, HttpClient>? downloadClient = null)
+        Func<ProxyChoice?, HttpClient>? downloadClient = null, TimeSpan? sourceCacheTtl = null)
     {
         _checkTimeout = checkTimeout ?? TimeSpan.FromSeconds(20);
         // 检查这一趟也要按用户选的那一档走网络，所以不在这里造死一只：每次尝试按代理现造（见 CheckOneAsync）。
         // 注入的（用例的假传输层）原样使用，超时由用例自己管。
         _http = http;
         _downloadClient = downloadClient ?? CreateDownloadClient;
+        // 用例传 Zero 关掉缓存：静态缓存跨用例留着会让第二次跑跳过测速，断不到要断的东西
+        _sourceCacheTtl = sourceCacheTtl ?? DefaultSourceCacheTtl;
     }
 
     /// <summary>
@@ -238,36 +193,86 @@ public sealed class UpdateClient
 
     /// <summary>
     /// 拉最近的 releases，挑出第一条带 windows 安装包的；任何非 2xx 都翻成一句人话，交给界面直接显示。
-    /// <paramref name="proxy"/> 是用户选的代理档位，<paramref name="source"/> 是源（直连/自动回退/自定义）：
-    /// 给多条的源会按顺序尝试，前一条连不上或有非 2xx 才轮到下一条；全部失败时报最后一条的原因并注明试了几个源。
+    /// <paramref name="proxy"/> 是用户选的代理档位，<paramref name="sources"/> 是直连开关 + 镜像表：
+    /// 多条候选<b>并发测速</b>，能返回合法 JSON 的里面选最快的那条；一小时内再查先走上次赢家。
+    /// 全部失败时把试过的几类源一起说清，而不是只报最后一条的 403。
     /// </summary>
-    public async Task<GitHubRelease> CheckLatestAsync(ProxyChoice? proxy = null, UpdateSource? source = null,
+    public async Task<GitHubRelease> CheckLatestAsync(ProxyChoice? proxy = null, UpdateSources? sources = null,
         CancellationToken ct = default)
     {
-        var urls = source?.UrlsFor(ReleasesUrl) ?? new[] { ReleasesUrl };
-        Exception? last = null;
-        for (var i = 0; i < urls.Count; i++)
+        var candidates = (sources ?? UpdateSources.DirectOnly).Candidates(ReleasesUrl, forApi: true);
+        if (candidates.Count == 0)
+            throw new HttpRequestException("更新检查失败：没有启用的更新源");
+
+        // 只有一条就别测了：测速那趟请求本身就是这次检查，省一次往返
+        if (candidates.Count == 1)
+            return await CheckOneAsync(candidates[0].Url, proxy, ct).ConfigureAwait(false);
+
+        var key = CacheKey("check", candidates);
+        var cached = SourceCache.Get(key, _sourceCacheTtl);
+        var failures = new List<(UpdateCandidate Candidate, Exception Error)>();
+
+        if (cached != null && candidates.FirstOrDefault(c => c.Id == cached) is { } first)
         {
             try
             {
-                return await CheckOneAsync(urls[i], proxy, ct).ConfigureAwait(false);
+                var release = await CheckOneAsync(first.Url, proxy, ct).ConfigureAwait(false);
+                SourceCache.Put(key, first.Id, _sourceCacheTtl);
+                return release;
             }
-            catch (HttpRequestException e)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                last = e;
+                throw;
             }
-            catch (JsonException e)
+            catch (Exception e) when (IsSourceFailure(e))
             {
-                // 有的转发服务出错时回的是 200 + 一页 HTML：解析失败按"这条源不可用"处理，继续试下一条
-                last = new HttpRequestException($"更新检查失败：{urls[i]} 返回的不是 releases 列表", e);
+                failures.Add((first, e));
             }
         }
 
-        if (last == null) throw new HttpRequestException("更新检查失败：没有可用的更新源");
-        throw urls.Count > 1
-            ? new HttpRequestException($"{last.Message}（已依次尝试 {urls.Count} 个更新源）", last)
-            : last;
+        var rest = candidates.Where(c => cached == null || c.Id != cached).ToArray();
+        var probes = await Task.WhenAll(rest.Select(c => ProbeApiAsync(c, proxy, ct))).ConfigureAwait(false);
+        foreach (var probe in probes)
+        {
+            if (probe.Release == null)
+                failures.Add((probe.Candidate,
+                    probe.Error ?? new HttpRequestException("没有返回可用的更新信息")));
+        }
+
+        var best = probes.Where(p => p.Release != null)
+            .OrderBy(p => p.Elapsed)
+            .FirstOrDefault();
+        if (best?.Release == null)
+            throw AggregateFailure("更新检查失败", candidates, failures, "返回可用的更新信息");
+
+        SourceCache.Put(key, best.Candidate.Id, _sourceCacheTtl);
+        return best.Release;
     }
+
+    private sealed record ApiProbe(UpdateCandidate Candidate, GitHubRelease? Release,
+        TimeSpan Elapsed, Exception? Error);
+
+    private async Task<ApiProbe> ProbeApiAsync(UpdateCandidate candidate, ProxyChoice? proxy, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        try
+        {
+            var release = await CheckOneAsync(candidate.Url, proxy, ct).ConfigureAwait(false);
+            return new ApiProbe(candidate, release, clock.Elapsed, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (IsSourceFailure(e))
+        {
+            // 有的转发服务出错时回的是 200 + 一页 HTML：解析失败也算这条源不可用
+            return new ApiProbe(candidate, null, clock.Elapsed, e);
+        }
+    }
+
+    private static bool IsSourceFailure(Exception e) =>
+        e is HttpRequestException or JsonException or IOException or OperationCanceledException;
 
     private async Task<GitHubRelease> CheckOneAsync(string url, ProxyChoice? proxy, CancellationToken ct)
     {
@@ -417,21 +422,35 @@ public sealed class UpdateClient
     /// 与 <see cref="Media.MediaCache.Put"/> 同一条"中途被杀不留半个包"的口径（那半个包下次是装不上的）。
     /// 这里必须换一个不限总超时的客户端：一次检查 20 秒足够，但一个几十 MB 的安装包在慢网上不该被 20 秒掐断。
     /// <paramref name="progress"/> 是掐过频的读数（见 <see cref="DownloadMeter"/>），
-    /// <paramref name="proxy"/> 决定这一把走哪条网络，<paramref name="source"/> 给出候选源：
-    /// 前一条报错（连不上、非 2xx、下断了）就从头换下一条，进度自然重来——半截的临时文件不会留到下一次。
+    /// <paramref name="proxy"/> 决定这一把走哪条网络，<paramref name="sources"/> 给出候选源：
+    /// 多条候选先各读 64KB 并发测速，最快的先下；报了错（连不上、非 2xx、下断了）再按测速顺序换下一条，
+    /// 进度自然重来——半截的临时文件不会留到下一次。
     /// </summary>
     public async Task DownloadAsync(string url, string dest, IProgress<DownloadTick>? progress,
-        ProxyChoice? proxy = null, UpdateSource? source = null, CancellationToken ct = default)
+        ProxyChoice? proxy = null, UpdateSources? sources = null, CancellationToken ct = default)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-        var urls = source?.UrlsFor(url) ?? new[] { url };
-        Exception? last = null;
-        for (var i = 0; i < urls.Count; i++)
+        var candidates = (sources ?? UpdateSources.DirectOnly).Candidates(url, forApi: false);
+        if (candidates.Count == 0)
+            throw new HttpRequestException("下载失败：没有启用的下载源");
+
+        // 只有一条就别测了：测速读的 64KB 和真正下载的第一步是同一份流量
+        if (candidates.Count == 1)
         {
-            ct.ThrowIfCancellationRequested();
+            await DownloadOneAsync(candidates[0].Url, dest, progress, proxy, ct).ConfigureAwait(false);
+            return;
+        }
+
+        var key = CacheKey("download", candidates);
+        var cached = SourceCache.Get(key, _sourceCacheTtl);
+        var failures = new List<(UpdateCandidate Candidate, Exception Error)>();
+
+        if (cached != null && candidates.FirstOrDefault(c => c.Id == cached) is { } first)
+        {
             try
             {
-                await DownloadOneAsync(urls[i], dest, progress, proxy, ct).ConfigureAwait(false);
+                await DownloadOneAsync(first.Url, dest, progress, proxy, ct).ConfigureAwait(false);
+                SourceCache.Put(key, first.Id, _sourceCacheTtl);
                 return;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -440,14 +459,124 @@ public sealed class UpdateClient
             }
             catch (Exception e) when (e is HttpRequestException or IOException)
             {
-                last = e;
+                failures.Add((first, e));
             }
         }
 
-        if (last == null) throw new HttpRequestException("下载失败：没有可用的下载源");
-        throw urls.Count > 1
-            ? new HttpRequestException($"{last.Message}（已依次尝试 {urls.Count} 个下载源）", last)
-            : last;
+        var rest = candidates.Where(c => cached == null || c.Id != cached).ToArray();
+        var probes = await Task.WhenAll(rest.Select(c => ProbeAssetAsync(c, proxy, ct))).ConfigureAwait(false);
+        foreach (var probe in probes)
+        {
+            if (!probe.Ok)
+                failures.Add((probe.Candidate,
+                    probe.Error ?? new HttpRequestException("没有读出任何数据")));
+        }
+
+        var order = probes.Where(p => p.Ok)
+            .OrderBy(p => p.Elapsed)
+            .Select(p => p.Candidate)
+            .ToArray();
+        if (order.Length == 0)
+            throw AggregateFailure("下载失败", candidates, failures, "提供安装包");
+
+        SourceCache.Put(key, order[0].Id, _sourceCacheTtl);
+        foreach (var candidate in order)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                await DownloadOneAsync(candidate.Url, dest, progress, proxy, ct).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e) when (e is HttpRequestException or IOException)
+            {
+                failures.Add((candidate, e));
+            }
+        }
+
+        throw AggregateFailure("下载失败", candidates, failures, "提供安装包");
+    }
+
+    private sealed record AssetProbe(UpdateCandidate Candidate, bool Ok, TimeSpan Elapsed, Exception? Error);
+
+    /// <summary>并发测速的一份读数：只读到够判断快慢，不落盘、不报进度。</summary>
+    private async Task<AssetProbe> ProbeAssetAsync(UpdateCandidate candidate, ProxyChoice? proxy, CancellationToken ct)
+    {
+        var clock = Stopwatch.StartNew();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ProbeTimeout);
+        try
+        {
+            using var client = _downloadClient(proxy);
+            using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
+            request.Headers.UserAgent.ParseAdd(UserAgent);
+            // 只取前 64KB；服务端不认 Range 时也无妨，读满就放开连接
+            request.Headers.Range = new RangeHeaderValue(0, ProbeBytes - 1);
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+
+            using var response = await client
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                throw new HttpRequestException($"HTTP {(int)response.StatusCode}");
+
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            var buffer = new byte[8192];
+            long read = 0;
+            while (read < ProbeBytes)
+            {
+                var want = (int)Math.Min(buffer.Length, ProbeBytes - read);
+                var n = await stream.ReadAsync(buffer.AsMemory(0, want), timeout.Token).ConfigureAwait(false);
+                if (n == 0) break;
+                read += n;
+            }
+
+            if (read == 0) throw new IOException("没有读出任何数据");
+            return new AssetProbe(candidate, true, clock.Elapsed, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException)
+        {
+            var reason = e is OperationCanceledException
+                ? $"测速在 {ProbeTimeout.TotalSeconds:0} 秒内没读完"
+                : e.Message;
+            return new AssetProbe(candidate, false, clock.Elapsed,
+                new HttpRequestException($"下载探测失败：{reason}", e));
+        }
+    }
+
+    private static string CacheKey(string kind, IEnumerable<UpdateCandidate> candidates) =>
+        kind + "|" + string.Join("|", candidates.Select(c => c.Id + "=" + c.Url));
+
+    /// <summary>把"试过哪几类源、最后一条为什么不行"拼成一句能直接贴到界面上的话。</summary>
+    private static HttpRequestException AggregateFailure(string head, IReadOnlyList<UpdateCandidate> candidates,
+        List<(UpdateCandidate Candidate, Exception Error)> failures, string expected)
+    {
+        var direct = candidates.Any(c => c.IsDirect);
+        var mirrors = candidates.Count(c => !c.IsDirect);
+        var who = direct
+            ? mirrors > 0 ? $"直连与 {mirrors} 个镜像" : "直连"
+            : $"{mirrors} 个镜像";
+
+        var last = failures.LastOrDefault();
+        var detail = last.Error == null
+            ? ""
+            : $"（最后：{last.Candidate.Name}：{Clean(last.Error.Message)}）";
+        return new HttpRequestException($"{head}：{who}都没能{expected}{detail}", last.Error);
+    }
+
+    /// <summary>单条源自己的错误已经带着"更新检查失败："，汇总时不该再说第二遍。</summary>
+    private static string Clean(string message)
+    {
+        const string prefix = "更新检查失败：";
+        return message.StartsWith(prefix, StringComparison.Ordinal) ? message[prefix.Length..] : message;
     }
 
     private async Task DownloadOneAsync(string url, string dest, IProgress<DownloadTick>? progress,
@@ -570,5 +699,44 @@ public sealed class UpdateClient
         // 用户拍的板是托盘静默——装完不该把主窗顶到人脸前。
         start.Environment["PUSHBOX_RELAUNCH"] = "tray";
         return start;
+    }
+}
+
+/// <summary>
+/// 上次跑赢的源，按"用途 + 候选地址集合"记一小时。网络变差时缓存里的那条会先失败，
+/// 调用方回过头上做一次全量测速，所以缓存只是省掉重复探测，不会把一条死源焊死。
+/// </summary>
+internal static class SourceCache
+{
+    private sealed record Entry(DateTime At, string Id);
+
+    private static readonly ConcurrentDictionary<string, Entry> Entries = new();
+
+    public static string? Get(string key, TimeSpan ttl)
+    {
+        if (ttl <= TimeSpan.Zero) return null;
+        if (!Entries.TryGetValue(key, out var entry)) return null;
+        if (DateTime.UtcNow - entry.At > ttl)
+        {
+            Entries.TryRemove(key, out _);
+            return null;
+        }
+
+        return entry.Id;
+    }
+
+    public static void Put(string key, string id, TimeSpan ttl)
+    {
+        if (ttl <= TimeSpan.Zero) return;
+        if (Entries.Count > 128) Prune(ttl);
+        Entries[key] = new Entry(DateTime.UtcNow, id);
+    }
+
+    private static void Prune(TimeSpan ttl)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (key, entry) in Entries)
+            if (now - entry.At > ttl)
+                Entries.TryRemove(key, out _);
     }
 }

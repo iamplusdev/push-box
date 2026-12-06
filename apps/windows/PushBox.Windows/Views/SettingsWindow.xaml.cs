@@ -630,9 +630,10 @@ public partial class SettingsWindow : Window
         var customProxy = _settings.UpdateProxy == UpdateProxyMode.Custom;
         UpdateProxyAddress.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
         UpdateProxyHint.Visibility = customProxy ? Visibility.Visible : Visibility.Collapsed;
-        UpdateSourceBox.SelectedIndex = SettingsModel.SourceModeIndexOf(_settings.UpdateSource);
-        UpdateSourcePrefix.Text = _settings.UpdateSourcePrefix;
-        var customSource = _settings.UpdateSource == UpdateSourceMode.Custom;
+        var sourceMode = SettingsModel.SourceModeOf(_settings);
+        UpdateSourceBox.SelectedIndex = SettingsModel.SourceModeIndexOf(sourceMode);
+        UpdateSourcePrefix.Text = SettingsModel.CustomPrefixOf(_settings);
+        var customSource = sourceMode == SettingsModel.UpdateSourceMode.Custom;
         UpdateSourcePrefix.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
         UpdateSourceHint.Visibility = customSource ? Visibility.Visible : Visibility.Collapsed;
         _updateNetworkLoading = false;
@@ -768,15 +769,23 @@ public partial class SettingsWindow : Window
     private void OnUpdateSourceChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_updateNetworkLoading) return;
-        Update(_settings with { UpdateSource = SettingsModel.SourceModeOf(UpdateSourceBox.SelectedIndex) });
+        var mode = SettingsModel.SourceModeOf(UpdateSourceBox.SelectedIndex);
+        var next = SettingsModel.ApplySourceMode(_settings, mode);
+        Update(next);
+
+        // 换到自定义时把 gh-proxy（或现有那条）摆进前缀框；换走时一起收起来
+        UpdateSourcePrefix.Text = SettingsModel.CustomPrefixOf(next);
+        var custom = mode == SettingsModel.UpdateSourceMode.Custom;
+        UpdateSourcePrefix.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSourceHint.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnUpdateSourcePrefixEdited(object sender, RoutedEventArgs e)
     {
         if (_updateNetworkLoading) return;
         var prefix = UpdateSourcePrefix.Text.Trim();
-        if (prefix == _settings.UpdateSourcePrefix) return;
-        Update(_settings with { UpdateSourcePrefix = prefix });
+        if (prefix == SettingsModel.CustomPrefixOf(_settings)) return;
+        Update(SettingsModel.WithCustomPrefix(_settings, prefix));
     }
 
     /// <summary>这一页的检查态：状态那句结论 + 出错那句话。下载进度与结果都在确认框里，不在这里。</summary>
