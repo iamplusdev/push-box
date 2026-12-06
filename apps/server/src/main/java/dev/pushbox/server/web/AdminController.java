@@ -162,6 +162,7 @@ public class AdminController {
   /**
    * 管理台消息视图（只读）。不带 q 时按 {@code [since, until)} 浏览——页面上的"发送日期"
    * 就是一天。q 是接口层保留的关键词检索，管理台界面已不再提供。
+   * {@code before} 是 seq 游标：传上一页最后一条的 seq 继续往回翻，0 表示第一页。
    */
   @GetMapping("/messages")
   public Map<String, Object> searchMessages(@RequestParam(name = "q", required = false) String q,
@@ -169,16 +170,18 @@ public class AdminController {
       @RequestParam(name = "type", required = false) String msgType,
       @RequestParam(name = "since", required = false, defaultValue = "0") long since,
       @RequestParam(name = "until", required = false, defaultValue = "0") long until,
+      @RequestParam(name = "before", required = false, defaultValue = "0") long beforeSeq,
       @RequestParam(name = "limit", required = false, defaultValue = "50") int limit,
       HttpServletRequest http) {
     guard.require(http, null);
     int capped = Math.max(1, Math.min(limit, 200));
+    long before = Math.max(0, beforeSeq);
     List<Row> rows;
     if (q == null || q.isBlank()) {
       if (since <= 0 || until <= since) {
         throw ApiException.invalidParam("按时间浏览要给出 since 与 until（until 大于 since）");
       }
-      rows = store.listAdminByTime(channelNo, msgType, since, until, capped);
+      rows = store.listAdminByTime(channelNo, msgType, since, until, before, capped);
     } else {
       if (q.codePointCount(0, q.length()) > 100) {
         throw ApiException.invalidParam("q 最长 100 字符");
@@ -191,7 +194,8 @@ public class AdminController {
         String matchable = SearchService.matchQuery(query);
         // 纯标点（如 ""）剥完引号只剩空白：不送进 AGAINST，直接走 LIKE 腿
         if (!matchable.isBlank()) {
-          rows = store.searchAdminFulltext(matchable, channelNo, msgType, since, until, capped);
+          rows = store.searchAdminFulltext(matchable, channelNo, msgType, since, until, before,
+              capped);
           if (rows.isEmpty()) {
             rows = null;
           }
@@ -199,7 +203,7 @@ public class AdminController {
       }
       if (rows == null) {
         rows = store.searchAdminLike(SearchService.likePattern(query), channelNo, msgType, since,
-            until, capped);
+            until, before, capped);
       }
     }
     List<Map<String, Object>> messages = new ArrayList<>();

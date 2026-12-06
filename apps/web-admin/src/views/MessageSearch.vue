@@ -1,16 +1,26 @@
 <template>
   <div>
-    <PageHeader title="消息记录" description="按发送日期查看历史消息，可再按频道与类型收窄。" />
+    <PageHeader title="消息记录" description="按时间范围查看历史消息，可再按频道与类型收窄。" />
 
     <el-form :model="form" inline class="search-form" @submit.prevent="handleSearch">
-      <el-form-item label="发送日期">
+      <el-form-item label="时间范围">
+        <el-select v-model="form.range" style="width: 130px">
+          <el-option label="今天" value="today" />
+          <el-option label="昨天" value="yesterday" />
+          <el-option label="近 24 小时" value="last24h" />
+          <el-option label="近 7 天" value="last7d" />
+          <el-option label="自定义日期" value="custom" />
+        </el-select>
+      </el-form-item>
+      <el-form-item v-if="form.range === 'custom'" label="日期">
         <el-date-picker
-          v-model="form.day"
-          type="date"
-          placeholder="选择发送日期"
+          v-model="form.days"
+          type="daterange"
           value-format="YYYY-MM-DD"
-          clearable
-          style="width: 150px"
+          range-separator="至"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          style="width: 250px"
         />
       </el-form-item>
       <el-form-item label="频道号">
@@ -82,10 +92,10 @@
     </el-table>
 
     <div class="table-footer" v-if="searched && !loadError && messages.length">
-      {{ form.day }} 共 {{ messages.length }} 条（上限 {{ form.limit }}）
-      <span v-if="messages.length >= form.limit" class="truncate-hint">
-        结果已截断：可填频道号或选类型收窄范围
+      <span>
+        {{ windowLabel }} 共 {{ messages.length }} 条<template v-if="hasMore">（还有更早的）</template>
       </span>
+      <el-button v-if="hasMore" size="small" :loading="loadingMore" @click="loadOlder">加载更早</el-button>
     </div>
   </div>
 </template>
@@ -100,23 +110,23 @@ import { listMessages, type MessageRow } from '@/api/messages'
 import { describeRequestError } from '@/utils/request'
 import { formatTime, levelLabel, levelTagType } from '@/utils/format'
 
+const PAGE_LIMIT = 200
+
 const loading = ref(false)
+const loadingMore = ref(false)
 const searched = ref(false)
 const loadError = ref('')
 const messages = ref<MessageRow[]>([])
+const hasMore = ref(false)
+const windowLabel = ref('')
 
-function localToday(): string {
-  const d = new Date()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${d.getFullYear()}-${mm}-${dd}`
-}
+type RangeKey = 'today' | 'yesterday' | 'last24h' | 'last7d' | 'custom'
 
 const form = reactive({
-  day: localToday(),
+  range: 'today' as RangeKey,
+  days: [] as string[],
   channel_no: '',
-  type: '',
-  limit: 200
+  type: ''
 })
 
 /** 与服务端约定的 msg_type；图片走 media_* 字段，不占类型。 */
@@ -127,19 +137,40 @@ const TYPE_OPTIONS = [
   { value: 'file', label: '文件' }
 ]
 
-// 清掉日期就没有查询条件了：把上一次的结果收起来，别让"今天的数据"停在空日期下面
-watch(
-  () => form.day,
-  day => {
-    if (!day) {
-      messages.value = []
-      searched.value = false
-      loadError.value = ''
+/** 点"查看"那一刻定下的窗口：翻页时沿用它，别让"近 24 小时"随着时间悄悄移动。 */
+let currentWindow: { since: number; until: number } | null = null
+
+function localMidnight(offsetDays: number): number {
+  const d = new Date()
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + offsetDays).getTime()
+}
+
+function resolveWindow(): { since: number; until: number; label: string } | null {
+  const DAY = 86_400_000
+  const now = Date.now()
+  switch (form.range) {
+    case 'today':
+      return { since: localMidnight(0), until: localMidnight(1), label: '今天' }
+    case 'yesterday':
+      return { since: localMidnight(-1), until: localMidnight(0), label: '昨天' }
+    case 'last24h':
+      return { since: now - DAY, until: now + 1, label: '近 24 小时' }
+    case 'last7d':
+      return { since: now - 7 * DAY, until: now + 1, label: '近 7 天' }
+    case 'custom': {
+      if (form.days.length !== 2) return null
+      const [y1, m1, d1] = form.days[0].split('-').map(Number)
+      const [y2, m2, d2] = form.days[1].split('-').map(Number)
+      return {
+        since: new Date(y1, m1 - 1, d1).getTime(),
+        until: new Date(y2, m2 - 1, d2 + 1).getTime(),
+        label: `${form.days[0]} 至 ${form.days[1]}`
+      }
     }
   }
-)
+}
 
-// 频道表「近 24h 消息」带 channel_no 进来：频道号先填好，用户只选日期
+// 频道表「近 24h 消息」带 channel_no 进来：频道号先填好，用户只选时间范围
 const route = useRoute()
 watch(
   () => route.query.channel_no,
@@ -153,48 +184,79 @@ watch(
 onMounted(handleSearch)
 
 const emptyDescription = computed(() => {
-  if (searched.value) return '这一天没有消息'
-  if (form.channel_no) return `已限定频道 ${form.channel_no}，选择日期后查看`
-  return '选择发送日期后查看'
+  if (searched.value) return '这个时间范围里没有消息'
+  if (form.channel_no) return `已限定频道 ${form.channel_no}，选好时间范围后查看`
+  return '选好时间范围后查看'
 })
 
+function filters() {
+  return {
+    channel_no: form.channel_no.trim() || undefined,
+    type: form.type.trim() || undefined
+  }
+}
+
 async function handleSearch() {
-  if (!form.day) {
-    ElMessage.warning('请选择发送日期')
+  const win = resolveWindow()
+  if (!win) {
+    ElMessage.warning('请选择日期范围')
     return
   }
-  const [y, m, d] = form.day.split('-').map(Number)
-  // 本地自然日的 [00:00, 次日 00:00)，与服务端 created_at 同一毫秒口径
-  const since = new Date(y, m - 1, d).getTime()
-  const until = new Date(y, m - 1, d + 1).getTime()
+  currentWindow = { since: win.since, until: win.until }
+  windowLabel.value = win.label
   loading.value = true
   loadError.value = ''
   try {
     const res = await listMessages({
-      since,
-      until,
-      channel_no: form.channel_no.trim() || undefined,
-      type: form.type.trim() || undefined,
-      limit: form.limit
+      since: win.since,
+      until: win.until,
+      ...filters(),
+      limit: PAGE_LIMIT
     }, { skipErrorToast: true })
     messages.value = res.messages || []
+    hasMore.value = messages.value.length >= PAGE_LIMIT
     searched.value = true
   } catch (e) {
     loadError.value = describeRequestError(e)
     messages.value = []
+    hasMore.value = false
     searched.value = false
   } finally {
     loading.value = false
   }
 }
 
+/** 翻页游标是上一页最后一条的 seq（服务端按 seq 严格递减），不拿时间戳做边界，同毫秒也不会漏。 */
+async function loadOlder() {
+  if (!currentWindow || !messages.value.length) return
+  loadingMore.value = true
+  try {
+    const res = await listMessages({
+      since: currentWindow.since,
+      until: currentWindow.until,
+      before: messages.value[messages.value.length - 1].seq,
+      ...filters(),
+      limit: PAGE_LIMIT
+    }, { skipErrorToast: true })
+    const rows = res.messages || []
+    messages.value = messages.value.concat(rows)
+    hasMore.value = rows.length >= PAGE_LIMIT
+  } catch (e) {
+    ElMessage.error(describeRequestError(e))
+  } finally {
+    loadingMore.value = false
+  }
+}
+
 function handleReset() {
-  form.day = localToday()
+  form.range = 'today'
+  form.days = []
   form.channel_no = ''
   form.type = ''
   messages.value = []
   searched.value = false
   loadError.value = ''
+  hasMore.value = false
   handleSearch()
 }
 </script>
@@ -217,14 +279,13 @@ function handleReset() {
 
 .table-footer {
   margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: var(--pb-font-label);
   line-height: var(--pb-line-label);
   color: var(--el-text-color-secondary);
-}
-
-.truncate-hint {
-  margin-left: 8px;
-  color: var(--el-color-warning);
 }
 
 .msg-detail {

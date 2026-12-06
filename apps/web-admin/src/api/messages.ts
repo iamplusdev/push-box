@@ -20,6 +20,8 @@ export interface MessageRow {
 export interface MessageQueryParams {
   since: number
   until: number
+  /** seq 游标：只返回 seq 严格小于它的更早消息，0/缺省表示第一页 */
+  before?: number
   channel_no?: string
   type?: string
   limit?: number
