@@ -283,6 +283,19 @@
     <string name="update_later">稍后</string>
     <string name="update_auto_check">启动时自动检查更新</string>
     <string name="update_auto_check_desc">开着才会在冷启动时安静地查一次 GitHub Releases；关掉就只能在这里手动点。</string>
+    <string name="update_proxy_label">下载代理</string>
+    <string name="update_proxy_system">跟随系统</string>
+    <string name="update_proxy_direct">直连</string>
+    <string name="update_proxy_custom">自定义</string>
+    <string name="update_proxy_address">代理地址</string>
+    <string name="update_proxy_address_desc">形如 127.0.0.1:7890，也支持 socks5://127.0.0.1:1080；留空或写歪按跟随系统走</string>
+    <string name="update_source_label">下载源</string>
+    <string name="update_source_auto">自动回退</string>
+    <string name="update_source_direct">仅直连</string>
+    <string name="update_source_custom">自定义镜像</string>
+    <string name="update_source_prefix">镜像前缀</string>
+    <string name="update_source_prefix_desc">形如 gh-proxy.com，会拼成「前缀 + 原始地址」；填歪了退回自动回退</string>
+    <string name="update_network_desc">以上只影响更新检查与下载，消息收发不受影响。「自动回退」先直连 GitHub，连不上再依次试内置镜像。</string>
     <string name="confirm_ok">确定</string>
     <string name="confirm_cancel">取消</string>
     <!-- 纯浏览型弹窗（频道操作）的出口：那里没有"确定"这个动作，写"关闭"才是人话 -->

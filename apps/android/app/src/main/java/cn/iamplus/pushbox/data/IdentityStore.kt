@@ -8,6 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import cn.iamplus.pushbox.net.UpdateNetwork
+import cn.iamplus.pushbox.net.UpdateProxyMode
+import cn.iamplus.pushbox.net.UpdateSourceMode
 import dev.pushbox.core.crypto.B64
 import dev.pushbox.core.crypto.Ed25519
 import dev.pushbox.core.crypto.X25519
@@ -187,6 +190,43 @@ class IdentityStore(context: Context) {
     suspend fun setAutoCheckUpdate(enabled: Boolean) = store.edit { it[AUTO_CHECK_UPDATE] = enabled }
 
     /**
+     * D32 更新网络：代理三档 + 镜像源。只作用于更新流量（检查 + 下载），与业务连接无关。
+     * 缺项/拼错一律回默认（跟随系统 + 自动回退）——那是没被人动过、也最可能救回一次检查的那一档。
+     */
+    suspend fun updateNetwork(): UpdateNetwork {
+        val p = store.data.first()
+        return UpdateNetwork(
+            proxy = when (p[UPDATE_PROXY]) {
+                "direct" -> UpdateProxyMode.Direct
+                "custom" -> UpdateProxyMode.Custom
+                else -> UpdateProxyMode.System
+            },
+            proxyAddress = p[UPDATE_PROXY_ADDRESS].orEmpty(),
+            source = when (p[UPDATE_SOURCE]) {
+                "direct" -> UpdateSourceMode.Direct
+                "custom" -> UpdateSourceMode.Custom
+                else -> UpdateSourceMode.Auto
+            },
+            sourcePrefix = p[UPDATE_SOURCE_PREFIX].orEmpty(),
+        )
+    }
+
+    suspend fun setUpdateNetwork(network: UpdateNetwork) = store.edit {
+        it[UPDATE_PROXY] = when (network.proxy) {
+            UpdateProxyMode.Direct -> "direct"
+            UpdateProxyMode.Custom -> "custom"
+            UpdateProxyMode.System -> "system"
+        }
+        it[UPDATE_PROXY_ADDRESS] = network.proxyAddress.trim()
+        it[UPDATE_SOURCE] = when (network.source) {
+            UpdateSourceMode.Direct -> "direct"
+            UpdateSourceMode.Custom -> "custom"
+            UpdateSourceMode.Auto -> "auto"
+        }
+        it[UPDATE_SOURCE_PREFIX] = network.sourcePrefix.trim()
+    }
+
+    /**
      * 本机经手过的频道明文密钥（`channel_no -> secret`）。
      *
      * 服务端只存密钥的 sha256，明文**只在创建 / 重置 / 接入那一次**经过客户端，所以"复制密钥"
@@ -255,6 +295,10 @@ class IdentityStore(context: Context) {
         private val DEFAULT_IMPORTANCE = stringPreferencesKey("default_importance")
         private val POLLING_MODE = booleanPreferencesKey("polling_mode")
         private val AUTO_CHECK_UPDATE = booleanPreferencesKey("auto_check_update")
+        private val UPDATE_PROXY = stringPreferencesKey("update_proxy")
+        private val UPDATE_PROXY_ADDRESS = stringPreferencesKey("update_proxy_address")
+        private val UPDATE_SOURCE = stringPreferencesKey("update_source")
+        private val UPDATE_SOURCE_PREFIX = stringPreferencesKey("update_source_prefix")
         private val FONT_SCALE = stringPreferencesKey("font_scale")
         private val SUMMARY_LINES = intPreferencesKey("summary_lines")
         private val CHANNEL_SECRETS = stringPreferencesKey("channel_secrets")

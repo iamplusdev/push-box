@@ -146,7 +146,8 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
             _checking.value = true
             _checkError.value = null
             _checkStatus.value = null
-            request { UpdateApi.check(app.http) }
+            val network = app.identity.updateNetwork()
+            request { UpdateApi.check(app.http, network) }
                 .onSuccess { latest ->
                     when (updateCheckKind(latest, currentVersion)) {
                         // 发现新版就交给确认框：这里不留下载按钮，避免"两个入口都能起下载"
@@ -175,7 +176,8 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
             request {
                 val dir = File(app.cacheDir, "updates").apply { mkdirs() }
                 val dest = File(dir, latest.apkName)
-                UpdateApi.download(app.http, url, dest) { done, total ->
+                val network = app.identity.updateNetwork()
+                UpdateApi.download(app.http, url, dest, network) { done, total ->
                     _downloadProgress.value = done to total
                 }
                 dest

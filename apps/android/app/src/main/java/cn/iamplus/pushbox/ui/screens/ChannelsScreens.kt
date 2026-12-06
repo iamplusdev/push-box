@@ -118,6 +118,8 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.iamplus.pushbox.net.PushBoxApi
+import cn.iamplus.pushbox.net.UpdateProxyMode
+import cn.iamplus.pushbox.net.UpdateSourceMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1067,6 +1069,7 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
     val error by vm.checkError.collectAsState()
     val current = remember { cn.iamplus.pushbox.net.UpdateApi.currentVersion(context).versionName }
     val autoCheck by app.autoCheckUpdate.collectAsState()
+    val network by app.updateNetwork.collectAsState()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         androidx.compose.foundation.layout.Row(
@@ -1079,6 +1082,51 @@ internal fun UpdateControls(context: android.content.Context, app: App, vm: Sett
             }
             Switch(checked = autoCheck, onCheckedChange = { app.setAutoCheckUpdate(it) })
         }
+        HorizontalDivider()
+        // 更新网络：只影响更新流量。没有代理软件时直连 GitHub 常常连不上，所以源默认自动回退
+        Text(stringResource(R.string.update_proxy_label), style = bodyMedium)
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChoiceChip(stringResource(R.string.update_proxy_system), network.proxy == UpdateProxyMode.System) {
+                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.System))
+            }
+            ChoiceChip(stringResource(R.string.update_proxy_direct), network.proxy == UpdateProxyMode.Direct) {
+                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.Direct))
+            }
+            ChoiceChip(stringResource(R.string.update_proxy_custom), network.proxy == UpdateProxyMode.Custom) {
+                app.setUpdateNetwork(network.copy(proxy = UpdateProxyMode.Custom))
+            }
+        }
+        if (network.proxy == UpdateProxyMode.Custom) {
+            OutlinedTextField(
+                value = network.proxyAddress,
+                onValueChange = { app.setUpdateNetwork(network.copy(proxyAddress = it)) },
+                label = { Text(stringResource(R.string.update_proxy_address)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.update_proxy_address_desc), style = bodyMedium, color = variant)
+        }
+        Text(stringResource(R.string.update_source_label), style = bodyMedium)
+        androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            ChoiceChip(stringResource(R.string.update_source_auto), network.source == UpdateSourceMode.Auto) {
+                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Auto))
+            }
+            ChoiceChip(stringResource(R.string.update_source_direct), network.source == UpdateSourceMode.Direct) {
+                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Direct))
+            }
+            ChoiceChip(stringResource(R.string.update_source_custom), network.source == UpdateSourceMode.Custom) {
+                app.setUpdateNetwork(network.copy(source = UpdateSourceMode.Custom))
+            }
+        }
+        if (network.source == UpdateSourceMode.Custom) {
+            OutlinedTextField(
+                value = network.sourcePrefix,
+                onValueChange = { app.setUpdateNetwork(network.copy(sourcePrefix = it)) },
+                label = { Text(stringResource(R.string.update_source_prefix)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            Text(stringResource(R.string.update_source_prefix_desc), style = bodyMedium, color = variant)
+        }
+        Text(stringResource(R.string.update_network_desc), style = bodyMedium, color = variant)
         androidx.compose.foundation.layout.Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {

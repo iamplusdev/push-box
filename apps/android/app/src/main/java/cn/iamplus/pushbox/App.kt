@@ -78,6 +78,9 @@ class App : android.app.Application() {
     /** D32 启动时自动检查更新：默认开；关掉后冷启动那一趟 GitHub 请求不发，只留"关于"里的手动按钮。 */
     val autoCheckUpdate = MutableStateFlow(true)
 
+    /** 更新网络的当前一份（代理档 + 镜像源）。冷启动检查、手动检查与下载都读它，只影响更新流量。 */
+    val updateNetwork = MutableStateFlow(cn.iamplus.pushbox.net.UpdateNetwork())
+
     /**
      * 发现但没有当场处理的新版：冷启动静默查到、或"关于"里点出来的，都塞这里给同一只确认框观察。
      * 只有用户在框里点"下载并安装"才会真的取包——更新提示是"问一句"，不是"直接下"。
@@ -87,6 +90,12 @@ class App : android.app.Application() {
     fun setAutoCheckUpdate(enabled: Boolean) {
         autoCheckUpdate.value = enabled
         scope.launch { identity.setAutoCheckUpdate(enabled) }
+    }
+
+    /** 改更新网络：内存先生效（下一次检查/下载就用新的一档），落盘交给 IO 域。 */
+    fun setUpdateNetwork(next: cn.iamplus.pushbox.net.UpdateNetwork) {
+        updateNetwork.value = next
+        scope.launch { identity.setUpdateNetwork(next) }
     }
 
     fun setPollingMode(enabled: Boolean) {
@@ -284,6 +293,7 @@ class App : android.app.Application() {
         scope.launch { notifyRecoveryShown.value = identity.notifyRecoveryShown() }
         scope.launch { pollingMode.value = identity.pollingMode() }
         scope.launch { autoCheckUpdate.value = identity.autoCheckUpdate() }
+        scope.launch { updateNetwork.value = identity.updateNetwork() }
         scope.launch { channelSecrets.value = identity.channelSecrets() }
         scope.launch { lockScreenContent.value = identity.lockScreenContent() }
         scope.launch { defaultImportance.value = identity.defaultImportance() }
@@ -324,7 +334,7 @@ class App : android.app.Application() {
             runCatching {
                 if (!identity.autoCheckUpdate()) return@runCatching
                 val cur = cn.iamplus.pushbox.net.UpdateApi.currentVersion(this@App)
-                val latest = cn.iamplus.pushbox.net.UpdateApi.check(http)
+                val latest = cn.iamplus.pushbox.net.UpdateApi.check(http, identity.updateNetwork())
                 if (latest.apkUrl != null &&
                     cn.iamplus.pushbox.net.UpdateApi.isNewer(latest.version, cur.versionName)) {
                     pendingUpdate.value = latest

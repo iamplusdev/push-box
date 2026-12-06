@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import dev.pushbox.core.protocol.Json
 import java.io.File
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,8 +50,24 @@ object UpdateApi {
         return Current(pi.versionName ?: "0.0.0", code)
     }
 
-    suspend fun check(client: OkHttpClient): Latest = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(RELEASES_URL)
+    suspend fun check(baseClient: OkHttpClient, network: UpdateNetwork = UpdateNetwork()): Latest =
+        withContext(Dispatchers.IO) {
+            val client = clientFor(baseClient, network)
+            val urls = network.sourceUrls(RELEASES_URL)
+            var last: java.io.IOException? = null
+            for (url in urls) {
+                try {
+                    return@withContext checkOne(client, url)
+                } catch (e: java.io.IOException) {
+                    // 连不上、非 2xx、或转发服务回了 200 + 一页 HTML（解析失败）都算这条源不可用
+                    last = e
+                }
+            }
+            throw failure("更新检查失败", urls.size, last)
+        }
+
+    private fun checkOne(client: OkHttpClient, url: String): Latest {
+        val request = Request.Builder().url(url)
             .header("User-Agent", "PushBox-Android")
             .header("Accept", "application/vnd.github+json")
             .get().build()
@@ -71,7 +88,7 @@ object UpdateApi {
                 for (a in assets) {
                     if (!a.path("name").asText("").startsWith("pushbox-release-")) continue
                     val tag = release.path("tag_name").asText("")
-                    return@withContext Latest(
+                    return Latest(
                         tag = tag,
                         version = versionOf(tag),
                         notes = release.path("body").asText(""),
@@ -82,10 +99,30 @@ object UpdateApi {
                 }
             }
             // 一条带 APK 的 Release 都没有：等同"没有可装的版本"，界面会说已是最新。
-            Latest(tag = "", version = "0.0.0", notes = "",
+            return Latest(tag = "", version = "0.0.0", notes = "",
                 apkUrl = null, apkName = "pushbox-update.apk", apkSize = 0L)
         }
     }
+
+    /** 按设置里那一档代理落到 OkHttp：默认就是系统 ProxySelector；自定义填歪了也按系统走。 */
+    private fun clientFor(base: OkHttpClient, network: UpdateNetwork): OkHttpClient {
+        val custom = if (network.proxy == UpdateProxyMode.Custom) network.proxyOrNull() else null
+        return base.newBuilder().apply {
+            when (network.proxy) {
+                UpdateProxyMode.System -> Unit
+                UpdateProxyMode.Direct -> proxy(Proxy.NO_PROXY)
+                UpdateProxyMode.Custom -> if (custom != null) proxy(custom)
+            }
+        }.build()
+    }
+
+    /** 全部源都失败时那条话：只有一条就原样报，多条注明试了几个，免得把"重试了"藏起来。 */
+    private fun failure(prefix: String, attempts: Int, last: java.io.IOException?): java.io.IOException =
+        if (attempts <= 1) {
+            last ?: java.io.IOException(prefix)
+        } else {
+            java.io.IOException("${last?.message ?: prefix}（已依次尝试 $attempts 个源）", last)
+        }
 
     /** android-v1.2.3 与旧的 v1.2.3 都取 1.2.3；别的组件的 Release 不会走到这里（已按资产过滤）。 */
     private fun versionOf(tag: String): String =
@@ -117,11 +154,29 @@ object UpdateApi {
 
     /**
      * 流式下载 APK 到 [dest]。用一个关掉整调用超时的客户端（业务 app.http 的 callTimeout=30s 会掐断大包）。
-     * newBuilder 复用连接池/线程，只覆盖超时。
+     * 代理按设置那一档走；[network] 的源给多条时，前一条报错（连不上、非 2xx、下断了）就从头换下一条，
+     * 半截的临时文件不会留到下一次。
      */
     suspend fun download(baseClient: OkHttpClient, url: String, dest: File,
+        network: UpdateNetwork = UpdateNetwork(),
         onProgress: (downloaded: Long, total: Long) -> Unit) = withContext(Dispatchers.IO) {
-        val client = baseClient.newBuilder()
+        val urls = network.sourceUrls(url)
+        var last: java.io.IOException? = null
+        for (candidate in urls) {
+            try {
+                downloadOne(baseClient, candidate, dest, network, onProgress)
+                return@withContext
+            } catch (e: java.io.IOException) {
+                last = e
+                File(dest.parentFile, dest.name + ".tmp").delete()
+            }
+        }
+        throw failure("下载失败", urls.size, last)
+    }
+
+    private fun downloadOne(baseClient: OkHttpClient, url: String, dest: File,
+        network: UpdateNetwork, onProgress: (downloaded: Long, total: Long) -> Unit) {
+        val client = clientFor(baseClient, network).newBuilder()
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .build()
@@ -150,6 +205,5 @@ object UpdateApi {
         // 先写临时再替换：中途被杀不会留下半个 apk（对齐 MediaCache 的做法）
         if (dest.exists()) dest.delete()
         temp.renameTo(dest) || throw java.io.IOException("下载失败：无法落位 $dest")
-        Unit
     }
 }
