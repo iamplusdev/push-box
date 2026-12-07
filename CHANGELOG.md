@@ -7,6 +7,23 @@
 
 ---
 
+## 未发布 —— PC 端头像全不显示：幂等读不再判 nonce 重放（2026-12-07）
+
+> 现象：Android 端头像正常，PC 端一张都不显示；本机日志从 v1.1.7 起清一色 `取图失败 avatar PushBoxApiException`（409 replay）。
+> 定位：客户端确实只发一次（C# 端 DelegatingHandler 记账一次 send，curl 单发同一请求同样 409），服务端却在同一次请求上收到两发 GET；HEAD 到同一地址回 200、404 快路径不受影响，只有要走 S3 取字节（0.3–4s）的慢回源必挂——部署前面是 EdgeOne，疑为边缘节点回源超时重试（推断，没有拆过它的配置）。
+> 口径：nonce 单次使用只判会改数据的方法（POST/PUT/PATCH/DELETE）。GET/HEAD 的防伪造由 ±300s 时间窗 + Ed25519 签字承担，重放一个已签名的 GET 只能再读一遍同样的数据，没有可重复触发的副作用；让「同一次请求到了两遍」把第一发的 200 顶成 409，才是这次要修的缺陷。
+
+### 改了什么
+
+1. **服务端 `DeviceGuard`**：nonce 判重前先看方法，`GET`/`HEAD` 跳过（也因此不再往 nonce 缓存里写）；`POST`/`PUT`/`PATCH`/`DELETE` 原样严格单次。`AbuseControlService` 的 nonce 缓存注释同步写明这一点。
+2. **文档**：设计方案 REST 签名一节补 12-07 追加（现象、判定、取舍）；公开 `client-api.html` 的签名头表与 409 `replay` 行同步改成「只对写方法判重」。
+
+### 用例与验证
+
+- `DeviceGuardTest` ④ 改写为「同 ts + nonce 两发 GET 都过、两发 POST 第二发 409 replay」，⑤ 的按设备隔离改用 POST 验证；`AvatarRecheckTest` ⑦ 新增「同一 ts + nonce 两发头像 GET 都是 200」的直接回归。
+- 本机（JDK 21 + Maven，真 MySQL）：`DeviceGuardTest` 9/9、`AvatarRecheckTest` 7/7。
+- 未做：**服务端还没部署**，PC/Android 的头像真机端到端要等服务端发版后再敲一次；EdgeOne 侧的回源重试/图片处理配置只是推断出的嫌疑，交运维核对，不在本轮改动范围内。
+
 ---
 
 ## 未发布 —— 更新镜像：两端内置六条、并发测速选最快、列表可增删改（2026-12-06）

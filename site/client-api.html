@@ -88,7 +88,7 @@
       <tr><td><code>Authorization: Bearer &lt;token&gt;</code></td><td>注册时下发的设备令牌</td><td>令牌须存在、未吊销，且设备 ID 与它匹配</td></tr>
       <tr><td><code>X-PB-Device</code></td><td>设备 ID</td><td>与令牌指向的设备一致</td></tr>
       <tr><td><code>X-PB-Ts</code></td><td>epoch <b>毫秒</b></td><td>与服务端时间差 ≤ 300s</td></tr>
-      <tr><td><code>X-PB-Nonce</code></td><td>base64，≥ 16 字节</td><td>进 10 分钟去重缓存</td></tr>
+      <tr><td><code>X-PB-Nonce</code></td><td>base64，≥ 16 字节</td><td>10 分钟内不许重复 —— <b>只对 POST/PUT/PATCH/DELETE 判</b>；GET/HEAD 只验时间窗与签名</td></tr>
       <tr><td><code>X-PB-Sig</code></td><td>base64 的 Ed25519 签名</td><td>用注册时上传的签名公钥验</td></tr>
     </tbody>
   </table>
@@ -286,7 +286,7 @@ GET /api/v1/avatars/{sha256_hex(sender_id)}</code></pre>
     <thead><tr><th>HTTP</th><th><code>error</code></th><th>该怎么做</th></tr></thead>
     <tbody>
       <tr><td>401</td><td><code>unauthorized</code></td><td>只有「设备无效或已吊销」该清本地身份，其余一律修请求</td></tr>
-      <tr><td>409</td><td><code>replay</code></td><td>nonce 撞了，换新 nonce 重签一次</td></tr>
+      <tr><td>409</td><td><code>replay</code></td><td>写方法的 nonce 撞了，换新 nonce 重签一次；读接口（GET/HEAD）不会因重发得到这个码</td></tr>
       <tr><td>409</td><td><code>device_limit_reached</code></td><td>Space 已满 5 台，先吊销一台</td></tr>
       <tr><td>404</td><td><code>not_found</code></td><td>媒体按 <code>hint</code> 分支，不要只看状态码</td></tr>
       <tr><td>429</td><td><code>rate_limited</code></td><td>每设备 300/min；正常客户端撞不到，撞到了说明有循环</td></tr>
