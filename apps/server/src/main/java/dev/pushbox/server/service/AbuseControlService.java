@@ -28,7 +28,8 @@ public class AbuseControlService {
   /** §14：按频道统计图片抓取频率（每分钟）。 */
   private final Cache<String, int[]> imageFetchWindow = Caffeine.newBuilder()
       .expireAfterWrite(Duration.ofMinutes(1)).maximumSize(10_000).build();
-  /** REST 签名 nonce 缓存，防重放。 */
+  /** REST 签名 nonce 缓存，防重放。<b>只登记会改数据的方法</b>（见 DeviceGuard#idempotentRead）：
+   * 幂等读被边缘节点重发是常态，判重会把正常的 200 顶成 409。 */
   private final Cache<String, Boolean> seenNonces = Caffeine.newBuilder()
       .expireAfterWrite(Duration.ofMinutes(10)).maximumSize(200_000).build();
   /**

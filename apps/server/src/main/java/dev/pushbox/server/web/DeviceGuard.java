@@ -84,7 +84,11 @@ public class DeviceGuard {
     if (nonce == null || nonce.length < 16) {
       throw ApiException.unauthorized("nonce 长度不足");
     }
-    if (abuse.nonceReplayed(deviceId + ":" + nonceHeader)) {
+    // nonce 单次使用只判会改数据的方法。幂等读（GET/HEAD）的防伪造已经由 ±300s 窗口 + Ed25519
+    // 签字承担，重放一个已签名的 GET 最多再读一遍同样的数据，没有可重复触发的副作用；
+    // 而部署前面的边缘节点会把慢回源（取头像/图片要走 S3，0.3–4s）的同一个 GET 重发一遍，
+    // 第二发撞上 nonce 缓存就被判 409 replay，把第一发的 200 顶掉——PC 端头像全不显示就是这么来的。
+    if (!idempotentRead(request.getMethod()) && abuse.nonceReplayed(deviceId + ":" + nonceHeader)) {
       throw new ApiException(409, "replay", null);
     }
     long ts;
@@ -105,6 +109,11 @@ public class DeviceGuard {
     }
     devices.touch(deviceId);
     return new Authenticated(device, device.getString("group_id"), deviceId);
+  }
+
+  /** 幂等读：重发一次与发一次效果相同，所以不占 per-device nonce 名册。 */
+  private static boolean idempotentRead(String method) {
+    return "GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method);
   }
 
   /** {v, eph_pub, salt, data} —— 客户端用自己的 enc 私钥还原明文。 */

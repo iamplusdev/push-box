@@ -273,6 +273,31 @@ class AvatarRecheckTest {
     }
   }
 
+  @Test
+  @DisplayName("⑦ 边缘节点重发同一个带签名的头像 GET：两发都是 200，不拿 409 replay 顶掉第一发")
+  void duplicatedAvatarGetIsServedTwice() {
+    MediaFetchService svc = service(Duration.ofMinutes(10), new AtomicInteger(), () -> PNG_1PX);
+    String inline = "data:image/png;base64," + Base64.getEncoder().encodeToString(PNG_1PX);
+    seedSender(inline);
+
+    try {
+      svc.storeAvatar(CHANNEL, SENDER, AvatarSource.parse(inline));
+      String token = MediaObjects.avatarToken(SENDER);
+      String uri = "/api/v1/avatars/" + token;
+      long ts = System.currentTimeMillis();
+      byte[] nonce = randomBytes(16);
+
+      // 同一次客户端请求（同一 ts + nonce）在回源处到了两遍：这是重发，不是重放攻击
+      ResponseEntity<byte[]> first = controller.avatar(token, signed(uri, ts, nonce));
+      ResponseEntity<byte[]> resent = controller.avatar(token, signed(uri, ts, nonce));
+      assertThat(first.getStatusCode().value()).isEqualTo(200);
+      assertThat(resent.getStatusCode().value()).isEqualTo(200);
+      assertThat(resent.getBody()).isEqualTo(PNG_1PX);
+    } finally {
+      svc.shutdown();
+    }
+  }
+
   private MediaFetchService service(Duration recheck, AtomicInteger gets,
       Supplier<byte[]> body) {
     PbProperties props = new PbProperties();
@@ -304,8 +329,10 @@ class AvatarRecheckTest {
   }
 
   private MockHttpServletRequest signed(String uri) {
-    long ts = System.currentTimeMillis();
-    byte[] nonce = randomBytes(16);
+    return signed(uri, System.currentTimeMillis(), randomBytes(16));
+  }
+
+  private MockHttpServletRequest signed(String uri, long ts, byte[] nonce) {
     MockHttpServletRequest request = new MockHttpServletRequest("GET", uri);
     request.setRequestURI(uri);
     byte[] target = SignatureTargets.restAuth(deviceId, "GET", uri, null, new byte[0], ts, nonce);

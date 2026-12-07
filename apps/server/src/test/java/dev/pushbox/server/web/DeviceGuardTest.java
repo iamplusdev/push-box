@@ -134,19 +134,27 @@ class DeviceGuardTest {
   }
 
   @Test
-  @DisplayName("④ nonce 至少 16 字节；同一设备的同一 nonce 第二次是 409 replay")
+  @DisplayName("④ nonce 至少 16 字节；幂等读重发放行，会改数据的方法重放是 409 replay")
   void nonceLengthAndReplay() {
     assertUnauthorized(signed(self, "GET", "/api/v1/messages", null, null,
         System.currentTimeMillis(), randomBytes(15)), "nonce 长度不足");
 
+    // 边缘节点慢回源会把同一个 GET 重发一遍（PC 头像全不显示就是这么来的）：
+    // 同一 ts + nonce 两发都得过，否则第一发的 200 永远到不了客户端
     byte[] nonce = randomBytes(16);
     long ts = System.currentTimeMillis();
-    assertThat(guard.require(
-        signed(self, "GET", "/api/v1/messages", null, null, ts, nonce), new byte[0]).groupId())
-        .isEqualTo(GROUP);
-    // 签名本身完全合法，拦下来只能靠 nonce 缓存
-    assertThatThrownBy(() -> guard.require(
-        signed(self, "GET", "/api/v1/messages", null, null, ts, nonce), new byte[0]))
+    assertThat(guard.require(signed(self, "GET", "/api/v1/messages", null, null, ts, nonce),
+        new byte[0]).groupId()).isEqualTo(GROUP);
+    assertThat(guard.require(signed(self, "GET", "/api/v1/messages", null, null, ts, nonce),
+        new byte[0]).groupId()).isEqualTo(GROUP);
+
+    // 读接口的容忍不能顺带给写方法：同一 nonce 第二次仍是 409，否则一条消息能被发两遍
+    byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+    byte[] postNonce = randomBytes(16);
+    assertThat(guard.require(signed(self, "POST", "/api/v1/channels/leave", null, body, ts,
+        postNonce), body).groupId()).isEqualTo(GROUP);
+    assertThatThrownBy(() -> guard.require(signed(self, "POST", "/api/v1/channels/leave", null,
+        body, ts, postNonce), body))
         .isInstanceOfSatisfying(ApiException.class, e -> {
           assertThat(e.status()).isEqualTo(409);
           assertThat(e.toError().error()).isEqualTo("replay");
@@ -154,15 +162,17 @@ class DeviceGuardTest {
   }
 
   @Test
-  @DisplayName("⑤ 缓存键带 device_id：别的设备用同一个 nonce 不受牵连")
+  @DisplayName("⑤ nonce 缓存键带 device_id：别的设备用同一个 nonce 不受牵连")
   void nonceCacheIsScopedPerDevice() {
     Principal other = enroll();
+    byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
     byte[] nonce = randomBytes(16);
     long ts = System.currentTimeMillis();
+    // 用会改数据的方法验证：GET 已经不进 nonce 缓存，拿它测不出"隔离"
     assertThat(guard.require(
-        signed(self, "GET", "/api/v1/messages", null, null, ts, nonce), new byte[0])).isNotNull();
+        signed(self, "POST", "/api/v1/channels/leave", null, body, ts, nonce), body)).isNotNull();
     assertThat(guard.require(
-        signed(other, "GET", "/api/v1/messages", null, null, ts, nonce), new byte[0])).isNotNull();
+        signed(other, "POST", "/api/v1/channels/leave", null, body, ts, nonce), body)).isNotNull();
   }
 
   @Test
