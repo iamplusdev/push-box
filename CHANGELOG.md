@@ -21,7 +21,7 @@
 ### 用例与验证
 
 - `DeviceGuardTest` ④ 改写为「同 ts + nonce 两发 GET 都过、两发 POST 第二发 409 replay」，⑤ 的按设备隔离改用 POST 验证；`AvatarRecheckTest` ⑦ 新增「同一 ts + nonce 两发头像 GET 都是 200」的直接回归。
-- 本机（JDK 21 + Maven，真 MySQL）：`DeviceGuardTest` 9/9、`AvatarRecheckTest` 7/7。
+- 本机（JDK 21 + Maven，真 MySQL）：全量 `apps/server` + `packages/core` **424/424**（33 条对象存储闸门用例照旧跳过），其中 `DeviceGuardTest` 9/9、`AvatarRecheckTest` 7/7。
 - 未做：**服务端还没部署**，PC/Android 的头像真机端到端要等服务端发版后再敲一次；EdgeOne 侧的回源重试/图片处理配置只是推断出的嫌疑，交运维核对，不在本轮改动范围内。
 
 ---
