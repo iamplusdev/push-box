@@ -7,6 +7,25 @@
 
 ---
 
+## 未发布 —— 建气泡时偶发 NRE：多行 emoji 替换改成先替后拼（2026-12-07）
+
+> 现象：客户端日志里偶发 dispatcher 未捕获 `NullReferenceException`，栈是 `EmojiText.Substitute` 拆行那一步的 `InsertBefore` ← `InlineCollection.ValidateChild`，发生在建一条多行正文气泡时；同一个会话里出现三次。
+> 定位：拿本机库里 1202 条真实正文在 STA 上逐条过一遍，**74 条**能稳定复发。最小样板是「👕 … 🚿 不宜\n和风天气 …」：旧写法"插一行、替一行"，Emoji.Wpf 0.3.4 的匹配会从克隆末尾向后多看最多 50 个字符，跨出边界落进紧邻的原始 run；它的删除/插入把原始 Run 的节点整个换掉，`run` 脱树（Parent 变 null），下一轮拿它 `InsertBefore` 就在 `ValidateChild` 里对空父集合取 Type。
+> 口径：替换与拼装分成两趟。每行克隆先放进只有它自己的临时 `TextBlock` 里替换（上下文没有邻居，向后读不出去），产出的整串内联再摘下来；最后一次性拼到原始 run 前面，这一趟不再调用库。
+
+### 改了什么
+
+1. `EmojiText.Substitute(Run)` 重写多行分支：逐行在隔离宿主中替换（`SubstituteIsolated`），拼装放到最后；`CloneWithText` 只搬本地值的口径不变。宿主显式带上原始 run 的生效字号/字体/前景——`EmojiInline` 的图形尺寸在构造那一刻按所在位置的字号烘死，宿主落回默认 12 号会把字形画小（天气卡片最宽行标尺宽 154.98→151.86，被既有宽度用例当场抓住）。
+2. 新增回归用例 `AnEmojiLineBeforeAPlainLineDoesNotDetachTheRemainingBody`：最小样板过 `MarkdownView.Text`，断言 3 枚字形、正文无残留 emoji、第二行文字仍完整。
+
+### 用例与验证
+
+- 本机库 1202 条真实正文（816 条含 emoji + 换行）在 STA 上逐条过 `MarkdownView.Text`：改前 74 条 NRE，改后 0 条。
+- Windows `dotnet test` **741/741**（含新增 1 条；`TheWidestHardWrappedLineIsNeverBrokenAgain` 的 154.98 宽度同时钉住宿主字号这一笔）。
+- 未做：没在真窗口上手动触发过（复现与回归都在离屏 STA 用例里完成）；修的是渲染层，服务端与 Android 不涉及。
+
+---
+
 ## 未发布 —— PC 端头像全不显示：幂等读不再判 nonce 重放（2026-12-07）
 
 > 现象：Android 端头像正常，PC 端一张都不显示；本机日志从 v1.1.7 起清一色 `取图失败 avatar PushBoxApiException`（409 replay）。

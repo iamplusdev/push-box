@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
 using PushBox.Windows.Logging;
 
 namespace PushBox.Windows.Controls;
@@ -65,15 +67,55 @@ public static class EmojiText
             return;
         }
 
+        // 替换与拼装必须分成两趟，不能"插一行、替一行"。库的匹配会从这段文本的末尾向后多读
+        // 最多 50 个字符，跨出边界就落进紧邻的原始 run；它的删除/插入会把那个 Run 的节点整个
+        // 换掉，`run` 随即脱树（Parent 变 null），下一轮拿它做 InsertBefore 就是
+        // InlineCollection.ValidateChild 里那条 NRE（2026-12-07 实测，1202 条真实正文里 74 条
+        // 能复发；触发样板：「👕 … 🚿 不宜\n和风天气 …」）。
+        // 所以每行克隆先放进一个只有它自己的临时块里替换（上下文没有邻居，读不过去），
+        // 产出的整串内联再摘下来；最后一次性拼到原始 run 前面，这一趟里不再调用库。
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        // 宿主要带上原始 run 的排版上下文（这一层取的是生效值，run 此刻还挂在树上）：
+        // EmojiInline 的图形尺寸在构造那一刻按所在位置的字号烘死，宿主落回默认 12 号
+        // 会把字形画小——实测天气卡片最宽行从 154.98 缩到 151.86。
+        var host = Typography(run);
+        var pieces = new List<Inline>(lines.Length * 2);
         for (var i = 0; i < lines.Length; i++)
         {
-            if (i > 0) siblings.InsertBefore(run, new LineBreak());
+            if (i > 0) pieces.Add(new LineBreak());
             var line = CloneWithText(run, lines[i]);
-            siblings.InsertBefore(run, line);
-            SubstituteLine(line);
+            if (MatchesEmoji(lines[i])) SubstituteIsolated(line, pieces, host);
+            else pieces.Add(line);
         }
+        foreach (var piece in pieces) siblings.InsertBefore(run, piece);
         siblings.Remove(run);
+    }
+
+    /// <summary>克隆时只搬本地值（见 <see cref="CloneWithText"/>），所以临时宿主得显式拿生效值。</summary>
+    private static (FontFamily Family, double Size, Brush Foreground) Typography(Run run) =>
+        (run.FontFamily, run.FontSize, run.Foreground);
+
+    /// <summary>
+    /// 在一个只剩自己的宿主块里替换，然后把宿主里这一串（Run 与 EmojiInline 交错的兄弟）原样
+    /// 搬进 <paramref name="sink"/>。搬之前必须先从宿主摘下来：一个 Inline 只能挂在一个集合上，
+    /// 带着宿主去插目标会抛"已有父集合"。
+    /// </summary>
+    private static void SubstituteIsolated(Run line, List<Inline> sink,
+        (FontFamily Family, double Size, Brush Foreground) typography)
+    {
+        var host = new TextBlock
+        {
+            FontFamily = typography.Family,
+            FontSize = typography.Size,
+            Foreground = typography.Foreground
+        };
+        host.Inlines.Add(line);
+        SubstituteLine(line);
+        foreach (var child in host.Inlines.ToList())
+        {
+            host.Inlines.Remove(child);
+            sink.Add(child);
+        }
     }
 
     private static void SubstituteLine(Run run)

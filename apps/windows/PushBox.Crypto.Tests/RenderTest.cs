@@ -363,6 +363,31 @@ public class MarkdownViewTest
     }
 
     /// <summary>
+    /// 2026-12-07 那条建气泡崩溃的最小样板：第一行行内有三枚 emoji、第二行是纯文字。旧写法
+    /// "插一行、替一行"里，库的向后多看会跨过行边界把原始 Run 的节点换掉，`run` 脱树，下一轮
+    /// InsertBefore 就在 InlineCollection.ValidateChild 抛 NRE。替换与拼装分成两趟之后，
+    /// 拼装期间不再调用库，原始 Run 也就不会被谁换掉。
+    /// </summary>
+    [Fact]
+    public void AnEmojiLineBeforeAPlainLineDoesNotDetachTheRemainingBody()
+    {
+        Sta.Run(() =>
+        {
+            var body = "\U0001F455 较舒适 · \U0001F6B4 较不宜 · \U0001F6BF 不宜\n和风天气 · 06:00 更新";
+            var text = MarkdownView.Text(body, Style, 15, 23, Style.Text, false);
+
+            Assert.Equal(3, text.Inlines.OfType<InlineUIContainer>().Count());
+            var rest = string.Concat(text.Inlines.OfType<Run>().Select(r => r.Text));
+            Assert.Contains("较舒适", rest);
+            Assert.Contains("较不宜", rest);
+            Assert.Contains("和风天气 · 06:00 更新", rest);
+            Assert.DoesNotContain("\U0001F455", rest);
+            Assert.DoesNotContain("\U0001F6B4", rest);
+            Assert.DoesNotContain("\U0001F6BF", rest);
+        });
+    }
+
+    /// <summary>
     /// 替换前那道"这一串里有没有 emoji"的预筛不能漏。一个都没命中时库仍然要把逐字符的
     /// TextPointer 走查跑完（实测一条 1200 字的正文 14ms，替换 0 次；一屏十几条气泡各建两棵树，
     /// 冷开一条会话就有 60ms 花在这里），所以 <see cref="EmojiText"/> 先问库自己那支正则。
