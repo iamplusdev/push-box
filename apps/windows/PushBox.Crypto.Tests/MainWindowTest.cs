@@ -62,6 +62,25 @@ public sealed class MainWindowTest : IDisposable
         }
     }
 
+    /// <summary>
+    /// "前台看着哪条会话"是引擎挡通知的唯一依据（SyncEngine 的 isWatched）：它必须只在
+    /// "窗口在前台 + 没藏 + 没最小化 + 选着一条会话"四个条件全成立时给出键，其余一律 null。
+    /// </summary>
+    [Fact]
+    public void TheForegroundConversationIsTheOnlyOneCountedAsWatched()
+    {
+        var item = new ConversationItem("83271504", "grafana", "Grafana", null, 1L, 0,
+            false, false, null, 0L);
+
+        Assert.Equal("83271504|grafana", MainWindow.WatchedKeyOf(true, true, WindowState.Normal, item));
+        Assert.Equal("83271504|grafana", MainWindow.WatchedKeyOf(true, true, WindowState.Maximized, item));
+        // 失去焦点、藏到托盘、最小化、没选会话：都算没看着，消息照弹
+        Assert.Null(MainWindow.WatchedKeyOf(false, true, WindowState.Normal, item));
+        Assert.Null(MainWindow.WatchedKeyOf(true, false, WindowState.Normal, item));
+        Assert.Null(MainWindow.WatchedKeyOf(true, true, WindowState.Minimized, item));
+        Assert.Null(MainWindow.WatchedKeyOf(true, true, WindowState.Normal, null));
+    }
+
     [Fact]
     public void TheMainWindowBuildsFromXamlInTheIdleState()
     {

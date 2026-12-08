@@ -109,6 +109,39 @@ public sealed class MainModelTest : IDisposable
     }
 
     [Fact]
+    public void MarkingTheOpenConversationReadClearsTheBadgeWithoutReopeningIt()
+    {
+        Seed(1, "m1");
+        var read = new List<(string ChannelNo, string SenderId)>();
+        var model = Model(onConversationRead: (channelNo, senderId) => read.Add((channelNo, senderId)));
+        model.Open(Channel, Grafana);
+        read.Clear();
+        // 开着这条会话时又落了一条（引擎那边按"前台看着"不弹通知，但库里的未读会涨）
+        Seed(2, "m2");
+        Assert.Equal("1", Assert.Single(model.Conversations()).UnreadText);
+
+        model.MarkSelectedRead();
+
+        Assert.Null(Assert.Single(model.Conversations()).UnreadText);
+        // 离线只攒着；同一个会话的两次已读在队列里合成一条
+        Assert.Equal(1, _reporter.PendingCount);
+        // 通知中心那一组也要跟着收：收尾和 Open 是同一对
+        Assert.Equal((Channel, Grafana), Assert.Single(read));
+    }
+
+    [Fact]
+    public void MarkingReadWithNoConversationOpenDoesNothing()
+    {
+        Seed(1, "m1");
+        var model = Model(onConversationRead: (_, _) => throw new InvalidOperationException("没开着的会话不该有收尾"));
+
+        model.MarkSelectedRead();
+
+        Assert.Equal(1, model.TotalUnread());
+        Assert.Equal(0, _reporter.PendingCount);
+    }
+
+    [Fact]
     public void TotalUnreadIsTheBadgeAcrossEveryConversation()
     {
         // §8.1 托盘那一行读的是这个总数，而不是当前选中会话的未读：W13 之前没有消费者，

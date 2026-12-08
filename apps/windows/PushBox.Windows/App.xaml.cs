@@ -277,7 +277,10 @@ public partial class App : Application
         // 头像按 (频道, 发送者) 覆盖写、token 不变：帧里带着 sender_avatar 是"这人现在有头像"的唯一信号，
         // 作废本地那份（内部按 token 节流），再让画着这一格的控件重取
         var engine = _engine ??= new SyncEngine(identities, db, _client, notifier,
-            onIngest: frame => media.InvalidateAvatar(frame.SenderAvatar));
+            onIngest: frame => media.InvalidateAvatar(frame.SenderAvatar),
+            // 前台正看着的会话来消息就不弹：窗那边只维护一份"看着哪条"的快照，引擎在同步线程上读它
+            isWatched: (channelNo, senderId) =>
+                (MainWindow as MainWindow)?.IsWatching(channelNo, senderId) == true);
         engine.StateChanged += state => reporter.SetOnline(state is SyncState.Online);
 
         var window = new MainWindow(db, identities, reporter,

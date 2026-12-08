@@ -88,6 +88,11 @@ public sealed class SyncEngine : IPushObserver
     /// <summary>每条消息进 <see cref="Ingest"/> 时额外通知一次（装配层拿它作废头像缓存）。</summary>
     private readonly Action<MessageFrame>? _onIngest;
 
+    /// <summary>这条会话此刻正被前台窗口看着吗。看着就不弹：消息已经落在眼前，再弹一条同样的通知
+    /// 只是打扰；"看过"的账（游标与通知中心的卡）由窗口在同一拍收。在任何线程上被调用，
+    /// 所以装配层给的实现必须只读一份快照，不能现场碰窗口对象。</summary>
+    private readonly Func<string, string, bool>? _isWatched;
+
     private Channel<Frame> _inbox = NewInbox();
 
     /// <summary>每轮起跑都要一条新队列（见 <see cref="Start"/>），所以工厂方法而不是字段初始化器。</summary>
@@ -115,7 +120,8 @@ public sealed class SyncEngine : IPushObserver
     public SyncEngine(IdentityStore identities, DeviceStore db, DeviceClient client, INotifier notifier,
         Func<DeviceIdentity, IPushTransport>? transports = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
-        Action<MessageFrame>? onIngest = null)
+        Action<MessageFrame>? onIngest = null,
+        Func<string, string, bool>? isWatched = null)
     {
         _identities = identities;
         _db = db;
@@ -124,6 +130,7 @@ public sealed class SyncEngine : IPushObserver
         _transports = transports ?? (_ => new ClientWebSocketTransport());
         _delay = delay ?? Task.Delay;
         _onIngest = onIngest;
+        _isWatched = isWatched;
     }
 
     /// <summary>状态变化可能在任意线程上触发：W12 订阅后要自己转回 Dispatcher。</summary>
@@ -488,7 +495,11 @@ public sealed class SyncEngine : IPushObserver
         if (_db.ApplyMessage(message))
         {
             ApplyPendingMedia(message.Id);
-            if (allowNotify && message.Notify && !_db.IsMuted(message.ChannelNo, message.SenderId))
+            // 前台正看着这条会话时不弹：它已经在屏上，弹一条同样的通知只是打扰。
+            // 只挡"弹"，落库、游标、免打扰全都不变；已读由窗口那边跟着这一拍收（MainModel.MarkSelectedRead）
+            var watched = _isWatched?.Invoke(message.ChannelNo, message.SenderId) == true;
+            if (allowNotify && message.Notify && !watched
+                && !_db.IsMuted(message.ChannelNo, message.SenderId))
                 _notifier.Notify(message);
         }
 

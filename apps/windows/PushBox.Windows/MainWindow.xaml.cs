@@ -840,7 +840,12 @@ public partial class MainWindow : Window
     public int TrayUnread => _trayUnread >= 0 ? _trayUnread : _model.TotalUnread();
 
     /// <summary>关窗退到托盘：只是藏起来，引擎、库、订阅都留在原处（§8.1）。</summary>
-    public void HideToTray() => Hide();
+    public void HideToTray()
+    {
+        Hide();
+        // 藏起来的窗口不算"看着"：再来的消息要照常弹（Activated/Deactivated 未必在每一版系统上都补这一拍）
+        UpdateWatched();
+    }
 
     /// <summary>从托盘或点通知回到前台：最小化过的要一并恢复正常态，否则 Activate bring 不出内容。</summary>
     public void ShowFromTray()
@@ -871,6 +876,29 @@ public partial class MainWindow : Window
     /// <summary>画刷是 <c>Application.Resources</c> 那两份 token 字典的快照，所以换主题时要作废重建。</summary>
     private MarkdownStyle PaintStyle() => _style ??= MarkdownStyle.FromResources() with { Copy = CopyText };
 
+    // ---- 前台看着哪条会话 -------------------------------------------------------------------------
+
+    /// <summary>前台正看着哪条会话（"频道|发送者"；不在前台就是 null）。只在 UI 线程写；
+    /// 引擎在同步线程上读，所以用 volatile 引用一次交换——读到的总是完整的某一版。</summary>
+    private volatile string? _watched;
+
+    /// <summary>装配层把它交给引擎（<see cref="SyncEngine"/> 的 isWatched）：这条会话来消息就不弹。
+    /// 任何线程都会调，所以这里只比一份快照，不现场碰窗口对象。</summary>
+    public bool IsWatching(string channelNo, string senderId) =>
+        _watched is { } key && key == WatchedKey(channelNo, senderId);
+
+    /// <summary>"前台看着"的判定本体（纯函数，便于用例断）：藏到托盘、最小化、失去焦点都算没看着。</summary>
+    public static string? WatchedKeyOf(bool active, bool visible, WindowState state, ConversationItem? selected) =>
+        active && visible && state != WindowState.Minimized && selected is { } sel
+            ? WatchedKey(sel.ChannelNo, sel.SenderId)
+            : null;
+
+    private static string WatchedKey(string channelNo, string senderId) => channelNo + "|" + senderId;
+
+    /// <summary>焦点、可见性、选中项变了都从这一句重取快照；引擎读的只有它。</summary>
+    private void UpdateWatched() =>
+        _watched = WatchedKeyOf(IsActive, IsVisible, WindowState, _model.Selected);
+
     protected override void OnContentRendered(EventArgs e)
     {
         base.OnContentRendered(e);
@@ -898,7 +926,11 @@ public partial class MainWindow : Window
         if (_wired) return;
         _wired = true;
         ConversationList.SelectionChanged += OnConversationSelected;
-        BackButton.Click += (_, _) => _model.CloseConversation();
+        BackButton.Click += (_, _) =>
+        {
+            _model.CloseConversation();
+            UpdateWatched();
+        };
         // 滚动条在 ItemsControl 的模板里（虚拟化要求它自己就是滚动内容的宿主），所以用冒泡的事件接：
         // 直接订阅哪个实例都行，ScrollChanged 会从模板里那个 ScrollViewer 冒上来
         Timeline.AddHandler(ScrollViewer.ScrollChangedEvent,
@@ -914,6 +946,10 @@ public partial class MainWindow : Window
         // 所以订阅的这一层负责把重画送回 UI 线程
         _model.Changed += OnModelChanged;
         ThemeManager.Changed += OnThemeChanged;
+        // "前台看着哪条会话"的快照：焦点、可见性、最小化都从这几条事件上重取
+        Activated += (_, _) => UpdateWatched();
+        Deactivated += (_, _) => UpdateWatched();
+        StateChanged += (_, _) => UpdateWatched();
         if (_engine is not null)
         {
             _engine.StateChanged += OnEngineState;
@@ -923,6 +959,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        _watched = null;
         _model.Changed -= OnModelChanged;
         ThemeManager.Changed -= OnThemeChanged;
         _media.AvatarInvalidated -= AvatarBox.Invalidate;
@@ -1449,6 +1486,7 @@ public partial class MainWindow : Window
         var clock = Stopwatch.StartNew();
         _switchListMs = _switchBuildMs = _switchMeasureMs = 0;
         _model.Open(channelNo, senderId);
+        UpdateWatched();
         // Open 结尾的 Raise 在同一次派发周期里就把整屏画完了，所以此刻四段都记过账了：
         // 到这里为止的墙钟扣掉它们，剩下的那截就是取数（会话点查、一页消息、本地已读）
         var painted = clock.ElapsedMilliseconds;
@@ -1488,6 +1526,9 @@ public partial class MainWindow : Window
         // 帧落库后引擎会把 Online 的游标往前推，所以"有新消息"到这里就是"重取当前会话那一批 + 重画"。
         // 不重取的话新消息只进库不进屏——它正是 §9.3 那句"当前会话内来新消息要跟着滚到底"的前提
         var landed = _model.Reload();
+        // 前台正看着这条会话：新消息已经在屏上，引擎那边按同一份快照不弹，已读在这里跟着走
+        // （写库游标 + 通知中心那一组收掉）；红点与别端清除都从这一句开始
+        if (landed > 0 && _watched is not null) _model.MarkSelectedRead();
         // 贴在底部就跟着滚到底、不数；正在往上翻历史才把这几种落进来（§9.3 的两条分支）
         if (_stuckToBottom) _newBelow = 0;
         else _newBelow += landed;

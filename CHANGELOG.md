@@ -7,22 +7,26 @@
 
 ---
 
-## 未发布 —— PC 通知：应用内看过之后，通知中心那一组跟着收掉（2026-12-08）
+## 未发布 —— PC 通知：看过的会话收卡，前台看着的会话不再打扰（2026-12-08）
 
-> 现象：PC 上消息在应用里看过了，Windows 通知中心还挂着那些卡；多会话的旧卡攒着，被 Win11 压成「PushBox / 新通知 / +N 个通知」那张只有应用名、没有摘要的总卡。
+> 现象：PC 上消息在应用里看过了，Windows 通知中心还挂着那些卡；多会话的旧卡攒着，被 Win11 压成「PushBox / 新通知 / +N 个通知」那张只有应用名、没有摘要的总卡。另一个口径：前台正开着某条会话时来了新消息，仍会弹一条同样的通知并留在通知中心。
 > 定位：收卡的 `ToastNotifier.Forget(group)` 原本只在「点 toast 本体」「点 toast 上的全部已读」两处调用（`App.HandleTarget`）；应用内打开会话走的是 `MainModel.Open → ReadReporter.MarkRead`，只写库清红点，通知中心没人管。本机只读探针（`History.GetHistory`）确认通知中心里确实挂着两个会话组的旧卡；`History.RemoveGroup(group, AUMID)` 同机实测可用（1→0），排除「未打包进程收不掉」这条嫌疑。
-> 口径：库里的红点和通知中心那一组卡是同一次「看过」的两个去处，读过要一起收。模型不认识通知，由装配层把回调接成 `Forget`。
+> 口径：库里的红点和通知中心那一组卡是同一次「看过」的两个去处，读过要一起收；会话正被前台窗口看着时，消息就在眼前，弹通知只是打扰，直接算已读（不再等用户点第二次）。模型不认识通知，由装配层把回调接成 `Forget`；引擎也不认识窗口，只看窗口维护的一份「看着哪条」快照。
 
 ### 改了什么
 
-1. `MainModel` 新增可选构造参数 `onConversationRead`，`Open` 在 `MarkRead` 之后回调一次；会话不存在时早退、不触发。
-2. `MainWindow` 构造透传该回调；`App.OpenMainWindow` 把它接成 `notifier.Forget(ToastPlan.GroupOf(channelNo, senderId))`，与 `HandleTarget` 里原有的 `Forget`（点 toast 进会话）幂等叠加。
+1. `MainModel` 新增可选构造参数 `onConversationRead`，`Open` 在 `MarkRead` 之后回调一次；会话不存在时早退、不触发。新增 `MarkSelectedRead()`：前台看着的会话落帧后由窗口调用，写库游标 + 收通知中心那一组，选中项按新游标重取。
+2. `MainWindow` 构造透传该回调；维护 `_watched` 快照（`volatile` "频道\|发送者"，只在 UI 线程写），由 `Activated`/`Deactivated`/`StateChanged`、打开/关闭会话、退到托盘几处重取；`WatchedKeyOf` 把「前台 + 可见 + 未最小化 + 有选中」写成纯函数供用例断。`ApplyEngineState` 在落帧重取后，若正看着且真有新行进来，调 `MarkSelectedRead()`。
+3. `SyncEngine` 新增可选 `isWatched` 谓词（装配层接成 `MainWindow.IsWatching`）：前台看着的会话不弹通知，落库、游标、免打扰判定全不变。
+4. `App.OpenMainWindow` 把谓词接到引擎、把 `Forget` 接到窗口模型；与 `HandleTarget` 里原有的 `Forget`（点 toast 进会话）幂等叠加。
 
 ### 用例与验证
 
-- `MainModelTest` 新增 2 条：打开会话时回调恰好带 (channel, sender) 触发一次；打开不存在的会话不触发。
-- Windows `dotnet test` **743/743**；WPF 主工程编译 0 警告 0 错误。
-- 真机：只读探针确认旧卡与 `RemoveGroup` 的实际行为（上）。**未做**：改后「应用内看过 → 卡消失」的全链路还没在新包里走过（需要装新构建，且不能和已安装实例共用库），发布后补一次。
+- `MainModelTest` 新增 4 条：打开会话时回调恰好带 (channel, sender) 触发一次；打开不存在的会话不触发；`MarkSelectedRead` 清红点且只攒一条上报；没开会话时什么都不做。
+- `SyncEngineTest` 新增 1 条：看着的会话落库但不弹，同频道没看着的会话照弹，谓词拿到的是消息自己的 (频道, 发送者)。
+- `MainWindowTest` 新增 1 条：`WatchedKeyOf` 只有「前台 + 可见 + 未最小化 + 选中会话」四项全成立才给键。
+- Windows `dotnet test` **747/747**；WPF 主工程编译 0 警告 0 错误。
+- 真机：只读探针确认旧卡与 `RemoveGroup` 的实际行为（上）。**未做**：「前台看着不打扰 + 看过收卡」的全链路还没在新包里走过（需要装新构建，且不能和已安装实例共用库），发布后补一次。
 
 ---
 

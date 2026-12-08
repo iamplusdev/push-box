@@ -505,6 +505,19 @@ public sealed class MainModel
         Raise();
     }
 
+    /// <summary>
+    /// 前台正看着的这条会话落了新消息：它已经在屏上，不用等用户再点一次就算读过。
+    /// 和 <see cref="Open"/> 走同一对收尾——写库游标 + 让通知中心那一组收掉；会话列表的未读
+    /// 与时间线的"未读/已读"筛选都读库里的游标，所以选中项要按新值重取一次。
+    /// </summary>
+    public void MarkSelectedRead()
+    {
+        if (_selected is not { } selected) return;
+        _reporter.MarkRead(selected.ChannelNo, selected.SenderId);
+        _onConversationRead?.Invoke(selected.ChannelNo, selected.SenderId);
+        _selected = ReadSelected(selected.ChannelNo, selected.SenderId) ?? _selected;
+    }
+
     public void CloseConversation()
     {
         _selected = null;

@@ -290,6 +290,36 @@ public sealed class SyncEngineTest : IDisposable
     }
 
     [Fact]
+    public async Task AConversationTheWindowIsWatchingLandsButNeverNotifies()
+    {
+        // 前台正看着这条会话：消息就落在眼前，再弹一条同样的通知只是打扰。
+        // 引擎只挡"弹"，落库与游标照常；已读由窗口在同一拍收（MainModel.MarkSelectedRead）
+        var asked = new ConcurrentQueue<(string ChannelNo, string SenderId)>();
+        var harness = Harness(Device(), isWatched: (channelNo, senderId) =>
+        {
+            asked.Enqueue((channelNo, senderId));
+            return senderId == "jenkins";
+        });
+        var sibling = new Dictionary<string, object>(Item(18484, "m_84"))
+        {
+            ["sender_id"] = "grafana",
+            ["sender_name"] = "Grafana",
+        };
+        harness.Enqueue(Handshake(Message(Item(18483, "m_83")), Message(sibling)));
+        harness.Start();
+        await Until(() => harness.States.OfType<SyncState.Online>().Count() >= 2, "两条都要落库");
+        await harness.Engine.FlushAsync();
+        harness.Engine.Stop();
+
+        Assert.Equal("m_83", Assert.Single(Rows()).MsgId);
+        Assert.Equal(18484L, _db.GroupCursor());
+        // 看着的 jenkins 不弹，同一频道的 grafana 照弹
+        Assert.Equal(new[] { "m_84" }, harness.Toasts.Select(m => m.Id).ToArray());
+        // 谓词拿到的是这条消息自己的 (频道, 发送者)
+        Assert.Contains(("83271504", "jenkins"), asked);
+    }
+
+    [Fact]
     public async Task BackfillPagesUntilHasMoreStopsAndNeverNotifies()
     {
         var harness = Harness(Device(), Pages(
@@ -567,9 +597,9 @@ public sealed class SyncEngineTest : IDisposable
     }
 
     private Rig Harness(DeviceIdentity identity, FakeHandler? http = null, bool sleepForReal = false,
-        Action<MessageFrame>? onIngest = null)
+        Action<MessageFrame>? onIngest = null, Func<string, string, bool>? isWatched = null)
     {
-        var harness = new Rig(this, identity, http, sleepForReal, onIngest);
+        var harness = new Rig(this, identity, http, sleepForReal, onIngest, isWatched);
         _started.Add(harness);
         return harness;
     }
@@ -706,7 +736,7 @@ public sealed class SyncEngineTest : IDisposable
         private readonly IdentityStore _identities;
 
         public Rig(SyncEngineTest test, DeviceIdentity identity, FakeHandler? http, bool sleepForReal,
-            Action<MessageFrame>? onIngest = null)
+            Action<MessageFrame>? onIngest = null, Func<string, string, bool>? isWatched = null)
         {
             _identities = test._identities;
             _identities.Save(identity);
@@ -717,7 +747,7 @@ public sealed class SyncEngineTest : IDisposable
             States = new ConcurrentQueue<SyncState>();
 
             Engine = new SyncEngine(test._identities, test._db, new DeviceClient(new HttpClient(Http)),
-                new ToastRecorder(Toasts), Next, sleepForReal ? null : StubSleepAsync, onIngest);
+                new ToastRecorder(Toasts), Next, sleepForReal ? null : StubSleepAsync, onIngest, isWatched);
             Engine.StateChanged += state => States.Enqueue(state);
         }
 
