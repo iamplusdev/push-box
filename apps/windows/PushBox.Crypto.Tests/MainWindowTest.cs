@@ -81,6 +81,58 @@ public sealed class MainWindowTest : IDisposable
         Assert.Null(MainWindow.WatchedKeyOf(true, true, WindowState.Normal, null));
     }
 
+    /// <summary>
+    /// 引擎在同步线程上问"看着没有"：这个回答必须在别的线程上也能安全给出。1.1.12 的事故就是
+    /// 这一步碰了 DispatcherObject（Application.MainWindow），异常炸在引擎的处理链里。
+    /// 没 Show 过的窗口不算前台看着任何会话——但要点是这句问话本身不能炸、也不能卡住等 UI 线程。
+    /// </summary>
+    [Fact]
+    public void IsWatchingAnswersOffTheUiThread()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var reporter = new ReadReporter(_db, _identities, Offline());
+                var window = new MainWindow(_db, _identities, reporter,
+                    Deletions(), new MediaLoader());
+
+                string result = "unset";
+                var probe = new Thread(() =>
+                {
+                    try
+                    {
+                        result = window.IsWatching("83271504", "grafana") ? "true" : "false";
+                    }
+                    catch (Exception e)
+                    {
+                        result = "throw:" + e.GetType().Name;
+                    }
+                });
+                probe.IsBackground = true;
+                probe.Start();
+                Assert.True(probe.Join(TimeSpan.FromSeconds(10)), "跨线程问话没有按时返回");
+                Assert.Equal("false", result);
+                window.Close();
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+            finally
+            {
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), "构造主窗口没有按时完成");
+        Assert.True(failure is null, failure?.ToString());
+    }
+
     [Fact]
     public void TheMainWindowBuildsFromXamlInTheIdleState()
     {

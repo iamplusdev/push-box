@@ -320,6 +320,25 @@ public sealed class SyncEngineTest : IDisposable
     }
 
     [Fact]
+    public async Task AThrowingWatcherPredicateIsTreatedAsNotWatching()
+    {
+        // 1.1.12 的线上事故：宿主谓词（当时读的是 Application.MainWindow）在同步线程上抛异常，
+        // 消费协程当场死掉——消息不落屏、状态不前进、通知全哑。回调是外来代码，
+        // 护栏口径是"炸了算没看着"，落库、游标、通知一样不能少
+        var harness = Harness(Device(),
+            isWatched: (_, _) => throw new InvalidOperationException("跨线程读窗口"));
+        harness.Enqueue(Handshake(Message(Item(18483, "m_83"))));
+        harness.Start();
+        await Until(() => harness.States.OfType<SyncState.Online>().Count() >= 1, "帧要照常落库");
+        await harness.Engine.FlushAsync();
+        harness.Engine.Stop();
+
+        Assert.Equal("m_83", Assert.Single(Rows()).MsgId);
+        Assert.Equal(18483L, _db.GroupCursor());
+        Assert.Equal(new[] { "m_83" }, harness.Toasts.Select(m => m.Id).ToArray());
+    }
+
+    [Fact]
     public async Task BackfillPagesUntilHasMoreStopsAndNeverNotifies()
     {
         var harness = Harness(Device(), Pages(

@@ -496,8 +496,17 @@ public sealed class SyncEngine : IPushObserver
         {
             ApplyPendingMedia(message.Id);
             // 前台正看着这条会话时不弹：它已经在屏上，弹一条同样的通知只是打扰。
-            // 只挡"弹"，落库、游标、免打扰全都不变；已读由窗口那边跟着这一拍收（MainModel.MarkSelectedRead）
-            var watched = _isWatched?.Invoke(message.ChannelNo, message.SenderId) == true;
+            // 只挡"弹"，落库、游标、免打扰全都不变；已读由窗口那边跟着这一拍收（MainModel.MarkSelectedRead）。
+            // 谓词是宿主塞进来的外来代码，炸了只能按"没看着"算——放它往上抛，死的就是消费协程本身，
+            // 而这帧已经落库、后面 SetState 与通知全走不到（1.1.12 的线上事故）
+            var watched = false;
+            try
+            {
+                watched = _isWatched?.Invoke(message.ChannelNo, message.SenderId) == true;
+            }
+            catch (Exception)
+            {
+            }
             if (allowNotify && message.Notify && !watched
                 && !_db.IsMuted(message.ChannelNo, message.SenderId))
                 _notifier.Notify(message);

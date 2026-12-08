@@ -7,6 +7,27 @@
 
 ---
 
+## 未发布 —— 修 1.1.12 的「新消息不上屏、后台也不弹通知」（2026-12-08）
+
+> 现象：1.1.12 装上后，前台开着某会话来新消息，消息列表不新增，必须切一次会话才显示；后台/托盘状态下也不再弹任何通知。启动补拉照常完成，日志里没有崩溃、没有通知失败。
+> 定位：1.1.12 给引擎加的 `isWatched` 谓词在装配层写成了 `(MainWindow as MainWindow)?.IsWatching(...)`。`Application.MainWindow` 是 DispatcherObject 的属性，同步线程上一读就抛 `InvalidOperationException`（本机 STA 探针已复现 `throw:InvalidOperationException`）。它抛在 `Ingest` 里 `ApplyMessage` 之后、`SetState` 与 `Notify` 之前，消费协程 `ConsumeAsync` 当场死掉且无人观察（`await consumer` 只在断线/停止时才执行），于是：消息落了库但重取/状态/通知整条链都走不到，界面不重画、通知全哑；启动补拉全是重复帧（`ApplyMessage` 返回 false），恰好绕开了谓词，所以看起来一切正常。
+> 口径：谓词由 App 持有一份窗口引用（`volatile`，建窗时赋值、退出空间时清空），同步线程只读字段、不碰 `Application.MainWindow`；引擎侧把宿主回调当外来代码——它抛异常只按「没看着」处理，绝不能带走整条消费链。
+
+### 改了什么
+
+1. `App` 新增 `private volatile MainWindow? _watchProbe;`，`OpenMainWindow` 建窗后赋值，退出空间清 `MainWindow` 时一并置空；`isWatched` 改为 `_watchProbe?.IsWatching(...) == true`。
+2. `SyncEngine.Ingest` 给谓词调用加护栏：异常吞掉按 `false` 走，落库、游标、通知照常。
+3. `MainWindow` 侧未改（`_watched` 快照与 `WatchedKeyOf` 保持原样，本来就是跨线程只读的纯字段）。
+
+### 用例与验证
+
+- `SyncEngineTest` 新增 1 条：谓词抛异常时帧照常落库、游标前进、通知照发、`FlushAsync` 正常返回。
+- `MainWindowTest` 新增 1 条：后台线程调 `IsWatching` 不抛、不卡，没 Show 过的窗口回答 `false`。
+- Windows `dotnet test` **749/749**；WPF 主工程编译 0 警告 0 错误。
+- **未做**：新包里「真来一条新消息」的全链路没有实测（本机注入不了新帧，跑着的又是已装 1.1.12 实例），结论来自对故障机制的复现与上面两条用例；装新包后需看一次前台不打扰与后台弹通知。
+
+---
+
 ## 未发布 —— PC 通知：看过的会话收卡，前台看着的会话不再打扰（2026-12-08）
 
 > 现象：PC 上消息在应用里看过了，Windows 通知中心还挂着那些卡；多会话的旧卡攒着，被 Win11 压成「PushBox / 新通知 / +N 个通知」那张只有应用名、没有摘要的总卡。另一个口径：前台正开着某条会话时来了新消息，仍会弹一条同样的通知并留在通知中心。

@@ -41,6 +41,12 @@ public partial class App : Application
     private ConversationTally? _tally;
     private ToastNotifier? _notifier;
 
+    /// <summary>交给引擎的"前台看着哪条"探针。这里存窗口对象本身，是因为谓词在同步线程上被调用，
+    /// 而 <c>Application.MainWindow</c> 是 DispatcherObject 的属性——同步线程上一读就抛
+    /// InvalidOperationException，且炸在引擎的处理链中间（1.1.12 的事故：消费者协程当场死掉，
+    /// 消息不再落屏、通知全哑）。volatile 引用交换，同步线程读到的总是完整某一版。</summary>
+    private volatile MainWindow? _watchProbe;
+
     private ClientSettings _settings = ClientSettings.Load();
     private InstanceHandoff? _handoff;
     private TrayIcon? _tray;
@@ -278,9 +284,9 @@ public partial class App : Application
         // 作废本地那份（内部按 token 节流），再让画着这一格的控件重取
         var engine = _engine ??= new SyncEngine(identities, db, _client, notifier,
             onIngest: frame => media.InvalidateAvatar(frame.SenderAvatar),
-            // 前台正看着的会话来消息就不弹：窗那边只维护一份"看着哪条"的快照，引擎在同步线程上读它
-            isWatched: (channelNo, senderId) =>
-                (MainWindow as MainWindow)?.IsWatching(channelNo, senderId) == true);
+            // 前台正看着的会话来消息就不弹：窗那边只维护一份"看着哪条"的快照，引擎在同步线程上读它。
+            // 这里绝不能写成 `MainWindow as MainWindow`——Application.MainWindow 跨线程取值会抛
+            isWatched: (channelNo, senderId) => _watchProbe?.IsWatching(channelNo, senderId) == true);
         engine.StateChanged += state => reporter.SetOnline(state is SyncState.Online);
 
         var window = new MainWindow(db, identities, reporter,
@@ -305,6 +311,7 @@ public partial class App : Application
         // 空态上的"重试"：再跑一次回放。引擎归这里，窗口只负责问
         window.RestoreRequested += () => _ = RestoreHistoryAsync(window);
         MainWindow = window;
+        _watchProbe = window;
         // 后台启动这里就是全部差别：托盘与同步照常，主窗留给用户从托盘点开
         if (show) window.Show();
 
@@ -565,6 +572,7 @@ public partial class App : Application
                     if (MainWindow is MainWindow view)
                     {
                         MainWindow = null;
+                        _watchProbe = null;
                         view.Close();
                     }
                 },
