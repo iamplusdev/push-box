@@ -104,7 +104,7 @@ public sealed class ToastNotifier : INotifier
                 // 收不掉旧的也照发新的：留一张过期卡总比收不到通知好
             }
             // 出声与否全在 XML 的 <audio> 上（见 ToastXml）：ToastNotification 没有 Silent 这个属性，
-            // 而"省略 audio 等于放默认音"而不是静音，所以静音必须显式写成 displayOnly。
+            // 而"省略 audio 等于放默认音"而不是静音，所以静音必须显式写成 silent="true"。
             Notifier().Show(new ToastNotification(ToastXml.Build(plan))
             {
                 Tag = plan.Tag,

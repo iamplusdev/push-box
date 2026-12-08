@@ -339,6 +339,33 @@ public sealed class SyncEngineTest : IDisposable
     }
 
     [Fact]
+    public async Task AFrameAppliedWhileTheCursorStaysPutStillSignalsTheWindow()
+    {
+        // 1.1.13 真机：本地游标（3463）比服务端 seq（1331）大，MAX 让游标永远原地不动，
+        // SetState 的相等判断把每一帧都吞了——消息进库、通知也弹了，界面却停在旧一屏
+        Apply(new Dictionary<string, object>(Item(999999, "m_high"))
+        {
+            ["sender_id"] = "probe",
+            ["sender_name"] = "Probe",
+        });
+        var harness = Harness(Device());
+        var applied = 0;
+        harness.Engine.MessageApplied += () => Interlocked.Increment(ref applied);
+        harness.Enqueue(Handshake("""{"t":"resume_ok"}""", Message(Item(18483, "m_83"))));
+        harness.Start();
+        await Until(() => harness.Toasts.Count >= 1, "帧要落库并弹通知");
+        await harness.Engine.FlushAsync();
+        harness.Engine.Stop();
+
+        Assert.Equal("m_83", Assert.Single(Rows()).MsgId);
+        // 前提成立：游标没动，Online 只出现过 resume_ok 那一次
+        Assert.Equal(999999L, _db.GroupCursor());
+        Assert.Single(harness.States.OfType<SyncState.Online>());
+        // 状态没变，但窗口拿到了一枪重画的信号
+        Assert.Equal(1, applied);
+    }
+
+    [Fact]
     public async Task BackfillPagesUntilHasMoreStopsAndNeverNotifies()
     {
         var harness = Harness(Device(), Pages(

@@ -57,15 +57,19 @@ public sealed class ToastXmlTest
     }
 
     [Fact]
-    public void SilentStillShipsAnAudioElementBecauseOmittingItMeansPlayTheDefault()
+    public void SilentUsesTheSilentAttributeRatherThanDisplayOnly()
     {
-        // 这是 W13 踩过的那个反面：<audio> 整段省掉 = 放默认提示音，静音必须显式写 displayOnly
+        // 省略 <audio> 整段 = 放默认提示音，所以静音必须显式写；但要用 schema 的 silent 而不是
+        // displayOnly——2026-12-08 在 Win11 28000 上实测，displayOnly 会把整张卡渲染成
+        // 没有载荷的「应用名 + 新通知」空卡（用户报的"新消息只显示新通知"）
         var silent = Root(Plan(sound: false)).Element("audio")!;
-        Assert.Equal("ms-winsoundevent:Notification.Default", (string?)silent.Attribute("src"));
-        Assert.Equal("true", (string?)silent.Attribute("displayOnly"));
+        Assert.Equal("true", (string?)silent.Attribute("silent"));
+        Assert.Null(silent.Attribute("src"));
+        Assert.Null(silent.Attribute("displayOnly"));
 
         var sounding = Root(Plan(sound: true)).Element("audio")!;
         Assert.NotNull(sounding.Attribute("src"));
+        Assert.Null(sounding.Attribute("silent"));
         Assert.Null(sounding.Attribute("displayOnly"));
     }
 

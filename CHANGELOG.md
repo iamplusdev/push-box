@@ -7,6 +7,28 @@
 
 ---
 
+## 未发布 —— 1.1.13 回验：游标不动的新帧不上屏；静音通知被 Win11 压成「新通知」（2026-12-08）
+
+> 现象：装 1.1.13 后，前台开着会话来新消息有通知但不出现，要切一次会话才看到；通知中心清空后，新消息仍只显示「新通知」空卡。
+> 定位一：本机库里 `sync_state` 游标是 3463，而消息 seq 只到 1331（服务端 seq 与本地游标对不上）。`Ingest` 结尾是 `SetState(new Online(GroupCursor()))`，`ApplyMessage` 用 MAX 推进游标，于是每一帧都是 `Online(3463)`、被 `SetState` 的相等判断吞掉——窗口的 `StateChanged` 从不触发，消息进了库而界面停在旧一屏；自动已读也没跑（`scheduled` 会话 read=1330、last=1331 可证）。"游标没变"不等于"没有新东西"。
+> 定位二：拿应用同一份 XML 发真 toast 截图对照：`launch` + `<audio displayOnly="true">` 在 Win11 28000 上被渲染成没有载荷的「应用名 + 新通知」空卡；同一份文本换成 `silent="true"` 或普通提示音都正常显示标题/正文。静音档此前一直用的是 displayOnly。
+> 口径：重画不能只挂在状态变更上，引擎在"帧落库但游标原地"时补发一枪 `MessageApplied`；静音用 schema 的 `silent="true"`，不用 `displayOnly`。
+
+### 改了什么
+
+1. `SyncEngine` 新增 `MessageApplied` 事件：`Ingest` 记住落库结果与状态引用，`SetState` 后若游标原地则补发；`MainWindow` 订阅它，在 dispatcher 上走同一条 `ApplyEngineState`（重取当前会话 + 自动已读 + 异步重画列表），`OnClosed` 退订。
+2. `ToastXml` 静音档改为 `<audio silent="true"/>`；出声档保持 `src="ms-winsoundevent:Notification.Default"`。装配层与决策层没动。
+
+### 用例与验证
+
+- `SyncEngineTest` 新增 1 条：库里游标被一条高 seq 消息顶到 999999 后，新帧落库、通知照弹、Online 只出现 resume_ok 一次，而 `MessageApplied` 恰好到一发。
+- `ToastXmlTest` 静音那条改写：断言 `silent="true"`、无 `src`、无 `displayOnly`；出声档无 `silent`。
+- 本机 Win11 28000 真 toast 截图对照（最小 XML / launch / displayOnly / silent / 普通音 / actions 六组）：displayOnly 空卡，其余含文本均正常。
+- Windows `dotnet test` **750/750**；WPF 主工程编译 0 警告 0 错误。
+- **未做**：游标 3463 与 seq 1331 的成因只在客户端侧确认（服务端 seq 空间曾回退/重置），没有服务端日志；新包里两条全链路要装机后再走一遍。
+
+---
+
 ## 未发布 —— 修 1.1.12 的「新消息不上屏、后台也不弹通知」（2026-12-08）
 
 > 现象：1.1.12 装上后，前台开着某会话来新消息，消息列表不新增，必须切一次会话才显示；后台/托盘状态下也不再弹任何通知。启动补拉照常完成，日志里没有崩溃、没有通知失败。

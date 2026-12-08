@@ -953,6 +953,8 @@ public partial class MainWindow : Window
         if (_engine is not null)
         {
             _engine.StateChanged += OnEngineState;
+            // 游标原地的新帧：状态不会变，重画只能靠这一枪
+            _engine.MessageApplied += OnEngineMessageApplied;
             ApplyEngineState(_engine.State);
         }
     }
@@ -964,6 +966,7 @@ public partial class MainWindow : Window
         ThemeManager.Changed -= OnThemeChanged;
         _media.AvatarInvalidated -= AvatarBox.Invalidate;
         if (_engine is not null) _engine.StateChanged -= OnEngineState;
+        if (_engine is not null) _engine.MessageApplied -= OnEngineMessageApplied;
         // 停引擎与释放库归装配它们的那一层（App）：窗口只管自己这一屏的订阅
         base.OnClosed(e);
     }
@@ -1508,6 +1511,18 @@ public partial class MainWindow : Window
         }
 
         ApplyEngineState(state);
+    }
+
+    /// <summary>帧落库但游标原地：状态没变，重画一屏照旧走同一条 ApplyEngineState。</summary>
+    private void OnEngineMessageApplied()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnEngineMessageApplied);
+            return;
+        }
+
+        if (_engine is not null) ApplyEngineState(_engine.State);
     }
 
     private void ApplyEngineState(SyncState state)

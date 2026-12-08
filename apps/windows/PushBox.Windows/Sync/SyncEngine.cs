@@ -133,6 +133,12 @@ public sealed class SyncEngine : IPushObserver
         _isWatched = isWatched;
     }
 
+    /// <summary>帧已落库、但 <see cref="SyncState.Online"/> 游标原地不动时补发的一枪。
+    /// 1.1.13 真机：服务端 seq 与本地 <c>sync_state</c> 对不上（库里 3463、消息 1331），
+    /// 每帧 <c>SetState(Online(3463))</c> 都被相等判断吞掉，界面一直停在旧一屏——
+    /// "游标没变"不等于"没有新东西"，窗口的重画不能只挂在状态变更上。</summary>
+    public event Action? MessageApplied;
+
     /// <summary>状态变化可能在任意线程上触发：W12 订阅后要自己转回 Dispatcher。</summary>
     public event Action<SyncState>? StateChanged;
 
@@ -492,7 +498,8 @@ public sealed class SyncEngine : IPushObserver
         // 重复帧也照样通知：头像换没换与"这条消息是不是新的"无关，作废那一步自己按 token 节流
         _onIngest?.Invoke(message);
 
-        if (_db.ApplyMessage(message))
+        var applied = _db.ApplyMessage(message);
+        if (applied)
         {
             ApplyPendingMedia(message.Id);
             // 前台正看着这条会话时不弹：它已经在屏上，弹一条同样的通知只是打扰。
@@ -514,7 +521,11 @@ public sealed class SyncEngine : IPushObserver
 
         // Online 上显示的是"本机已落库到哪"，取库里的游标而不是这条的 seq：补拉与乱序时这条可能更老，
         // 直接用会让状态栏倒退一步
+        var before = _state;
         SetState(new SyncState.Online(_db.GroupCursor()));
+        // 落库与游标原地可以同时成立（服务端 seq 回退/重置后本地游标偏高，见 MessageApplied 的说明）：
+        // 状态没变也要给窗口一发，否则新消息进了库、屏上却要等下一次切会话才看得见
+        if (applied && ReferenceEquals(before, _state)) MessageApplied?.Invoke();
     }
 
     /// <summary>

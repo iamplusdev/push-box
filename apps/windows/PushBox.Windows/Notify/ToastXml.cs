@@ -56,11 +56,13 @@ public static class ToastXml
         visual.AppendChild(binding);
         toast.AppendChild(visual);
 
-        // <c>audio</c> 这一句在不在是有讲究的：**省略它等于"放默认提示音"**，不是"不出声"。
-        // 所以静默那一档要显式写一个 displayOnly 的空音，而不是干脆不写。
+        // 静音那一档必须显式写一句：**省略 <audio> 等于"放默认提示音"**，不是"不出声"。
+        // 但静音要走 schema 里的 silent，不能用 displayOnly——2026-12-08 在 Win11 28000 上实测：
+        // 同一份两行文本 + launch，displayOnly="true" 会被渲染成没有载荷的「应用名 + 新通知」空卡，
+        // silent="true" 与普通提示音都正常显示内容。用户报的"清空后新消息还是只有新通知"就是它。
         var audio = doc.CreateElement("audio");
-        audio.SetAttribute("src", "ms-winsoundevent:Notification.Default");
-        if (!plan.PlaysSound) audio.SetAttribute("displayOnly", "true");
+        if (plan.PlaysSound) audio.SetAttribute("src", "ms-winsoundevent:Notification.Default");
+        else audio.SetAttribute("silent", "true");
         toast.AppendChild(audio);
 
         if (plan.Buttons.Count > 0)
