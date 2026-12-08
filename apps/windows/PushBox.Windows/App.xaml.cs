@@ -282,7 +282,9 @@ public partial class App : Application
 
         var window = new MainWindow(db, identities, reporter,
             new DeleteReporter(db, identities, _client, media),
-            media, engine, GeometryOf(_settings), _client);
+            media, engine, GeometryOf(_settings), _client,
+            // 应用内打开会话 = 看过了：库里的红点由模型清，通知中心那一组由这里收
+            (channelNo, senderId) => notifier.Forget(ToastPlan.GroupOf(channelNo, senderId)));
         window.GeometryChanged += geometry => Update(_settings with
         {
             WindowLeft = geometry.Left,

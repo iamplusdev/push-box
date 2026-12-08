@@ -85,6 +85,30 @@ public sealed class MainModelTest : IDisposable
     }
 
     [Fact]
+    public void OpeningAConversationAlsoTellsTheHostItWasRead()
+    {
+        Seed(1, "m1");
+        var read = new List<(string ChannelNo, string SenderId)>();
+        var model = Model(onConversationRead: (channelNo, senderId) => read.Add((channelNo, senderId)));
+
+        model.Open(Channel, Grafana);
+
+        // 通知中心那一组要跟着红点一起收：装配层接的就是这一句（App → ToastNotifier.Forget）
+        Assert.Equal((Channel, Grafana), Assert.Single(read));
+    }
+
+    [Fact]
+    public void OpeningAConversationThatIsNotThereTellsNobody()
+    {
+        var read = new List<string>();
+        var model = Model(onConversationRead: (channelNo, _) => read.Add(channelNo));
+
+        model.Open(Channel, Grafana);
+
+        Assert.Empty(read);
+    }
+
+    [Fact]
     public void TotalUnreadIsTheBadgeAcrossEveryConversation()
     {
         // §8.1 托盘那一行读的是这个总数，而不是当前选中会话的未读：W13 之前没有消费者，
@@ -931,14 +955,15 @@ public sealed class MainModelTest : IDisposable
 
     // ---- fixtures ---------------------------------------------------------------------------------
 
-    private MainModel Model(HttpMessageHandler? handler = null, OlderHistoryFetcher? fetchOlder = null)
+    private MainModel Model(HttpMessageHandler? handler = null, OlderHistoryFetcher? fetchOlder = null,
+        Action<string, string>? onConversationRead = null)
     {
         // 一个 handler、一个 DeviceClient：删除、全文两条链路走的是同一台"服务端"，
         // 用例传进来的 responder 因此能同时接住几种请求，请求次序也在同一份记录里
         var client = new DeviceClient(new HttpClient(handler ?? Server()));
         return new MainModel(_db, _identities, _reporter,
             new DeleteReporter(_db, _identities, client, new MediaLoader()),
-            new FulltextService(_db, _identities, client), fetchOlder);
+            new FulltextService(_db, _identities, client), fetchOlder, onConversationRead);
     }
 
     /// <summary>服务端那一页的行与本地库同一形状；用例只需要消息号、seq 与时间。</summary>

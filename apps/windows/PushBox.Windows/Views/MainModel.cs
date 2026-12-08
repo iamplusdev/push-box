@@ -204,6 +204,10 @@ public sealed class MainModel
     private readonly FulltextService? _fulltexts;
     private readonly OlderHistoryFetcher? _fetchOlder;
 
+    /// <summary>会话被打开这条已经在屏上了：通知中心里那一组卡片与库里的红点是同一件事的两个去处，
+    /// 由装配层接成 <c>ToastNotifier.Forget</c>；模型不认识通知，只负责在读过之后说一声。</summary>
+    private readonly Action<string, string>? _onConversationRead;
+
     private ConversationItem? _selected;
 
     /// <summary>正在等全文回捞的那几条（只影响这一行的文案，不改库里的任何状态）。</summary>
@@ -255,7 +259,8 @@ public sealed class MainModel
     private int _historyGeneration;
 
     public MainModel(DeviceStore db, IdentityStore identities, ReadReporter reporter,
-        DeleteReporter deletions, FulltextService? fulltexts = null, OlderHistoryFetcher? fetchOlder = null)
+        DeleteReporter deletions, FulltextService? fulltexts = null, OlderHistoryFetcher? fetchOlder = null,
+        Action<string, string>? onConversationRead = null)
     {
         _db = db;
         _identities = identities;
@@ -263,6 +268,7 @@ public sealed class MainModel
         _deletions = deletions;
         _fulltexts = fulltexts;
         _fetchOlder = fetchOlder;
+        _onConversationRead = onConversationRead;
     }
 
     /// <summary>状态变了就该重画：列表、时间线都从这里现取，所以不需要自己维护集合。</summary>
@@ -483,6 +489,9 @@ public sealed class MainModel
         if (first.Count > 0) _windowFloor = first[^1].CreatedAt - DisplayWindowMs;
         _window = ClipToWindow(first);
         _reporter.MarkRead(channelNo, senderId);
+        // 红点在库里、卡片在通知中心，看掉一条两边都得走：只走前一半，通知中心就会越堆越旧，
+        // 攒到 Windows 把整个应用的通知压成"应用名 + 新通知"那张没有摘要的总卡
+        _onConversationRead?.Invoke(channelNo, senderId);
         // 刚清完红点，会话行的未读数与 last_read_seq 都变了，选中项按库里的新值重取一次：
         // 时间线的"未读/已读"筛选读的就是这个游标，用旧值会把刚看过的那几条算成未读
         _selected = ReadSelected(channelNo, senderId);

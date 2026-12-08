@@ -123,7 +123,8 @@ public partial class MainWindow : Window
 
     public MainWindow(DeviceStore db, IdentityStore identities, ReadReporter reporter,
         DeleteReporter deletions, MediaLoader media, SyncEngine? engine = null,
-        WindowGeometry? restore = null, DeviceClient? client = null)
+        WindowGeometry? restore = null, DeviceClient? client = null,
+        Action<string, string>? onConversationRead = null)
     {
         InitializeComponent();
         TitleBarTheme.Follow(this);
@@ -132,7 +133,8 @@ public partial class MainWindow : Window
         _client = client;
         _model = new MainModel(db, identities, reporter, deletions,
             new FulltextService(db, identities),
-            client is null ? null : FetchOlderFromServer);
+            client is null ? null : FetchOlderFromServer,
+            onConversationRead);
         Prompt = AskForText;
         PickImageFile = PickImageFromDisk;
         Confirm = (question, detail) => ConfirmWindow.Ask(this, question, detail);

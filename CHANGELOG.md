@@ -7,6 +7,25 @@
 
 ---
 
+## 未发布 —— PC 通知：应用内看过之后，通知中心那一组跟着收掉（2026-12-08）
+
+> 现象：PC 上消息在应用里看过了，Windows 通知中心还挂着那些卡；多会话的旧卡攒着，被 Win11 压成「PushBox / 新通知 / +N 个通知」那张只有应用名、没有摘要的总卡。
+> 定位：收卡的 `ToastNotifier.Forget(group)` 原本只在「点 toast 本体」「点 toast 上的全部已读」两处调用（`App.HandleTarget`）；应用内打开会话走的是 `MainModel.Open → ReadReporter.MarkRead`，只写库清红点，通知中心没人管。本机只读探针（`History.GetHistory`）确认通知中心里确实挂着两个会话组的旧卡；`History.RemoveGroup(group, AUMID)` 同机实测可用（1→0），排除「未打包进程收不掉」这条嫌疑。
+> 口径：库里的红点和通知中心那一组卡是同一次「看过」的两个去处，读过要一起收。模型不认识通知，由装配层把回调接成 `Forget`。
+
+### 改了什么
+
+1. `MainModel` 新增可选构造参数 `onConversationRead`，`Open` 在 `MarkRead` 之后回调一次；会话不存在时早退、不触发。
+2. `MainWindow` 构造透传该回调；`App.OpenMainWindow` 把它接成 `notifier.Forget(ToastPlan.GroupOf(channelNo, senderId))`，与 `HandleTarget` 里原有的 `Forget`（点 toast 进会话）幂等叠加。
+
+### 用例与验证
+
+- `MainModelTest` 新增 2 条：打开会话时回调恰好带 (channel, sender) 触发一次；打开不存在的会话不触发。
+- Windows `dotnet test` **743/743**；WPF 主工程编译 0 警告 0 错误。
+- 真机：只读探针确认旧卡与 `RemoveGroup` 的实际行为（上）。**未做**：改后「应用内看过 → 卡消失」的全链路还没在新包里走过（需要装新构建，且不能和已安装实例共用库），发布后补一次。
+
+---
+
 ## 未发布 —— 建气泡时偶发 NRE：多行 emoji 替换改成先替后拼（2026-12-07）
 
 > 现象：客户端日志里偶发 dispatcher 未捕获 `NullReferenceException`，栈是 `EmojiText.Substitute` 拆行那一步的 `InsertBefore` ← `InlineCollection.ValidateChild`，发生在建一条多行正文气泡时；同一个会话里出现三次。
