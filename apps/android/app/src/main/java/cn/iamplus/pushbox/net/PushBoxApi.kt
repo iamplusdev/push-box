@@ -1,6 +1,7 @@
 package cn.iamplus.pushbox.net
 
 import cn.iamplus.pushbox.data.Identity
+import cn.iamplus.pushbox.peer.isPrivateHost
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import dev.pushbox.core.crypto.B64
@@ -254,9 +255,71 @@ class PushBoxApi(
                 DeviceInfo(it.path("device_id").asText(), it.path("name").asText(""),
                     it.path("platform").asText(""), it.path("created_at").asLong(0),
                     it.path("last_seen_at").asLong(0), it.path("revoked_at").asLong(0),
-                    it.path("current").asBoolean(false))
+                    it.path("current").asBoolean(false),
+                    online = it.path("online").asBoolean(false),
+                    signPubkey = it.path("sign_pubkey").asText(null),
+                    encPubkey = it.path("enc_pubkey").asText(null),
+                    direct = it.path("direct").takeIf { n -> n.isObject }?.let { n ->
+                        DirectEndpoint(n.path("port").asInt(0),
+                            n.path("hosts").mapNotNull { h -> h.asText(null) },
+                            n.path("updated_at").asLong(0))
+                    })
             }
         }
+    }
+
+    /** 上报本机直连监听：端口 + 本机当前可被同 Space 设备访问的字面 IPv4/IPv6 地址。 */
+    suspend fun registerDirect(identity: Identity, port: Int, hosts: List<String>) {
+        val body = Json.MAPPER.createObjectNode()
+        body.put("port", port)
+        val arr = body.putArray("hosts")
+        hosts.forEach { arr.add(it) }
+        exchange("/api/v1/devices/direct", "", identity, identity.encPrivate,
+            Json.write(body).toByteArray(), "POST")
+    }
+
+    /** 设备单聊历史：双向合并，按 seq 升序；「大文件」只带元数据。 */
+    suspend fun deviceMessages(identity: Identity, peerId: String, afterSeq: Long,
+        limit: Int = 200): DeviceMessagePage {
+        val query = "after_seq=$afterSeq&limit=$limit"
+        val node = exchange("/api/v1/devices/${urlEncode(peerId)}/messages", query, identity,
+            identity.encPrivate, ByteArray(0), "GET")
+        val messages = node.path("messages").mapNotNull { m ->
+            m.takeIf { it.isObject }?.toDeviceMessage()
+        }
+        return DeviceMessagePage(messages, node.path("latest_seq").asLong(0))
+    }
+
+    /**
+     * 发一条设备单聊。文本直接进 body；文件只提交元数据，字节走 [DirectTransfer] 的直连，
+     * 服务端只记录「已发出 / 对方已收 / 直连失败」。
+     */
+    suspend fun sendDeviceMessage(identity: Identity, peerId: String, kind: String,
+        body: String?, file: OutgoingFile?): DeviceMessageSend {
+        val node = Json.MAPPER.createObjectNode()
+        node.put("kind", kind)
+        if (body != null) node.put("body", body)
+        if (file != null) {
+            val f = node.putObject("file")
+            f.put("name", file.name)
+            f.put("size", file.size)
+            f.put("mime", file.mime)
+            f.put("sha256", file.sha256)
+        }
+        val reply = exchange("/api/v1/devices/${urlEncode(peerId)}/messages", "", identity,
+            identity.encPrivate, Json.write(node).toByteArray(), "POST")
+        return DeviceMessageSend(reply.path("message").takeIf { it.isObject }?.toDeviceMessage(),
+            reply.path("delivered").asBoolean(false))
+    }
+
+    /** 直连结束后由发送端回报终态：pending / sent / failed。 */
+    suspend fun updateDeviceFileStatus(identity: Identity, peerId: String, msgId: String,
+        status: String): DeviceMessageFrame? {
+        val body = Json.MAPPER.createObjectNode()
+        body.put("status", status)
+        val node = exchange("/api/v1/devices/${urlEncode(peerId)}/messages/${urlEncode(msgId)}/file-status",
+            "", identity, identity.encPrivate, Json.write(body).toByteArray(), "POST")
+        return node.path("message").takeIf { it.isObject }?.toDeviceMessage()
     }
 
     /** §5.2 远程吊销：DELETE /api/v1/devices/{id}，服务端作废 token 并即时踢掉在线连接（验收④）。 */
@@ -303,9 +366,33 @@ class PushBoxApi(
 
     /** 一台设备：revokedAt>0 表示已吊销；current 是本机，不提供吊销入口。 */
     data class DeviceInfo(val deviceId: String, val name: String, val platform: String,
-        val createdAt: Long, val lastSeenAt: Long, val revokedAt: Long, val current: Boolean) {
+        val createdAt: Long, val lastSeenAt: Long, val revokedAt: Long, val current: Boolean,
+        val online: Boolean = false,
+        /** 设备 Ed25519 公钥（B64）：直连握手的对端身份指纹。 */
+        val signPubkey: String? = null,
+        /** 设备 X25519 公钥（B64）：直连握手派生会话密钥。 */
+        val encPubkey: String? = null,
+        /** 仅在线时下发；端口 + 当前可访问的字面地址。 */
+        val direct: DirectEndpoint? = null) {
         val revoked get() = revokedAt > 0
     }
+
+    /** 对端直连监听信息。hosts 里可能同时有 IPv4 与 IPv6，按局域网 / 全局 IPv6 排序。 */
+    data class DirectEndpoint(val port: Int, val hosts: List<String>, val updatedAt: Long) {
+        /** 局域网地址（RFC1918 / ULA / link-local）。 */
+        val lanHosts: List<String>
+            get() = hosts.filter { it.isPrivateHost() }
+        /** 公网 IPv6：局域网不通时还能走原生 IPv6 直连。 */
+        val globalHosts: List<String>
+            get() = hosts.filter { !it.isPrivateHost() }
+    }
+
+    data class DeviceMessagePage(val messages: List<DeviceMessageFrame>, val latestSeq: Long)
+
+    data class DeviceMessageSend(val message: DeviceMessageFrame?, val delivered: Boolean)
+
+    /** 文件直连只提交这些元数据；sha256 由发送端算，接收端落盘后复核。 */
+    data class OutgoingFile(val name: String, val size: Long, val mime: String, val sha256: String)
 
     /**
      * §5.2/§4.4 已读游标上报（D9）：一次 PUT 把若干会话整段置已读，

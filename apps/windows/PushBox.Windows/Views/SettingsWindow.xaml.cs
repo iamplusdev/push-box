@@ -254,6 +254,15 @@ public partial class SettingsWindow : Window
         FilterWarning.Text = page.FilterWarning;
     }
 
+    /// <summary>设备行"聊天"的落点。开窗要拿到直传服务与长连接，那些归装配层（App），设置窗只管问。</summary>
+    public event Action<DeviceRow>? DeviceChatRequested;
+
+    private void OnChatDevice(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is DeviceRow row && row.CanChat)
+            DeviceChatRequested?.Invoke(row);
+    }
+
     private async Task RefreshDevicesAsync()
     {
         var result = await _model.DevicesAsync();

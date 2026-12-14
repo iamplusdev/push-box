@@ -43,6 +43,10 @@ class PushConnection(
         fun onMediaReady(ready: MediaReadyFrame)
         /** §5.3 config：凭据/频道/设备名单变了，本端立刻重拉对应界面（离线的一端靠重连补拉兜底）。 */
         fun onConfig(config: ConfigFrame)
+        /** 同 Space 设备上下线。 */
+        fun onPresence(presence: PresenceFrame)
+        /** 同 Space 设备单聊（含文件元数据）。 */
+        fun onDeviceMessage(message: DeviceMessageFrame)
         fun onConnected()
         fun onDisconnected(reason: String)
         /** 首连固定服务端身份公钥指纹（§4.3 TOFU）。 */
@@ -232,6 +236,8 @@ class PushConnection(
             Wire.T_MEDIA_READY, Wire.T_MEDIA_FAILED ->
                 inner.toMediaReady()?.let(listener::onMediaReady)
             Wire.T_CONFIG -> inner.toConfig()?.let(listener::onConfig)
+            Wire.T_PRESENCE -> inner.toPresence()?.let(listener::onPresence)
+            Wire.T_DEVICE_MESSAGE -> inner.toDeviceMessage()?.let(listener::onDeviceMessage)
             Wire.T_PING -> socket?.send(Wire.pong())
             // 加密 pong 是本端 ping 的回声，也是链路还活着的证据；活性已记在 handle() 里
             Wire.T_PONG -> Unit

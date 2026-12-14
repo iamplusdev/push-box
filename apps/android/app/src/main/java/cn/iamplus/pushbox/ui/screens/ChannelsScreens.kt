@@ -1032,17 +1032,32 @@ internal fun ChannelDetailScreen(identity: Identity, vm: ChannelsViewModel,
         })
 }
 
-/** §5.2 设备行：名称 + 平台 + 最近在线；本机标「当前」，他端给吊销入口，已吊销只读。 */
+/** §5.2 设备行：名称 + 平台 + 在线状态；本机标「当前」，他端给聊天与吊销入口。 */
 @Composable
-internal fun DeviceRow(dev: PushBoxApi.DeviceInfo, busy: Boolean, onRevoke: () -> Unit) {
+internal fun DeviceRow(dev: PushBoxApi.DeviceInfo, busy: Boolean, onRevoke: () -> Unit,
+    onChat: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(dev.name.ifBlank { dev.deviceId }, style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dev.online && !dev.revoked) {
+                    Box(Modifier.padding(end = 6.dp).size(8.dp)
+                        .background(androidx.compose.ui.graphics.Color(0xFF34C759),
+                            androidx.compose.foundation.shape.CircleShape))
+                }
+                Text(dev.name.ifBlank { dev.deviceId }, style = MaterialTheme.typography.titleMedium)
+            }
             val seen = if (dev.lastSeenAt > 0) dateTimeLabel(dev.lastSeenAt) else "-"
             val sub = buildString {
                 if (dev.platform.isNotBlank()) append(dev.platform).append(" · ")
-                append(stringResource(R.string.device_last_seen)).append(' ').append(seen)
+                if (dev.online) append(stringResource(R.string.device_online))
+                else append(stringResource(R.string.device_last_seen)).append(' ').append(seen)
+                dev.direct?.let { ep ->
+                    if (!dev.revoked) {
+                        append(" · ")
+                        append(if (ep.lanHosts.isNotEmpty()) "LAN" else "IPv6")
+                    }
+                }
             }
             Text(sub, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1054,8 +1069,15 @@ internal fun DeviceRow(dev: PushBoxApi.DeviceInfo, busy: Boolean, onRevoke: () -
             dev.revoked -> Text(stringResource(R.string.device_revoked),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.error)
-            else -> OutlinedButton(enabled = !busy, onClick = onRevoke) {
-                Text(stringResource(R.string.device_revoke))
+            else -> Row(verticalAlignment = Alignment.CenterVertically) {
+                if (onChat != null) {
+                    TextButton(onClick = onChat) {
+                        Text(stringResource(R.string.device_chat))
+                    }
+                }
+                OutlinedButton(enabled = !busy, onClick = onRevoke) {
+                    Text(stringResource(R.string.device_revoke))
+                }
             }
         }
     }

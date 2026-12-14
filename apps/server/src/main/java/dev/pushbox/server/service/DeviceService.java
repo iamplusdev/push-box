@@ -5,6 +5,7 @@ import dev.pushbox.core.api.DeviceApi;
 import dev.pushbox.core.crypto.B64;
 import dev.pushbox.core.crypto.Hashes;
 import dev.pushbox.core.id.Ulid;
+import dev.pushbox.server.push.PushRegistry;
 import dev.pushbox.server.repo.PbStore;
 import dev.pushbox.server.web.ApiException;
 import java.security.SecureRandom;
@@ -23,11 +24,16 @@ public class DeviceService {
 
   private final PbStore store;
   private final dev.pushbox.server.config.PbProperties props;
+  private final PushRegistry registry;
+  private final DirectEndpointRegistry direct;
   private final SecureRandom random = new SecureRandom();
 
-  public DeviceService(PbStore store, dev.pushbox.server.config.PbProperties props) {
+  public DeviceService(PbStore store, dev.pushbox.server.config.PbProperties props,
+      PushRegistry registry, DirectEndpointRegistry direct) {
     this.store = store;
     this.props = props;
+    this.registry = registry;
+    this.direct = direct;
   }
 
   public record Registration(String deviceId, String groupId, String token, String recoveryCode) {}
@@ -91,9 +97,13 @@ public class DeviceService {
   public List<DeviceApi.DeviceView> list(String groupId, String currentDeviceId) {
     List<DeviceApi.DeviceView> out = new ArrayList<>();
     for (Row row : store.listDevices(groupId)) {
-      out.add(new DeviceApi.DeviceView(row.getString("device_id"), row.getString("name"),
+      String deviceId = row.getString("device_id");
+      boolean online = registry.find(deviceId) != null;
+      out.add(new DeviceApi.DeviceView(deviceId, row.getString("name"),
           row.getString("platform"), row.getLong("created_at"), row.getLong("last_seen_at"),
-          row.getLong("revoked_at"), currentDeviceId.equals(row.getString("device_id"))));
+          row.getLong("revoked_at"), currentDeviceId.equals(deviceId), online,
+          row.getString("device_pubkey"), row.getString("enc_pubkey"),
+          online ? direct.get(deviceId) : null));
     }
     return out;
   }

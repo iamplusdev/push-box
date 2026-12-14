@@ -108,19 +108,32 @@ public sealed record ChannelPage(IReadOnlyList<ChannelRow> Rows, bool Subscribed
 
 /// <summary>设备列表的一行（含已吊销的那几行——界面上要看得见"谁被吊销过"）。</summary>
 public sealed record DeviceRow(string DeviceId, string Name, string Platform, long CreatedAt, long LastSeenAt,
-    bool Current, bool Revoked)
+    bool Current, bool Revoked, bool Online = false, bool HasDirect = false, bool LanDirect = false,
+    bool V6Direct = false)
 {
     public static DeviceRow Of(DeviceInfo d) =>
-        new(d.DeviceId, d.Name, d.Platform, d.CreatedAt, d.LastSeenAt, d.Current, d.Revoked);
+        new(d.DeviceId, d.Name, d.Platform, d.CreatedAt, d.LastSeenAt, d.Current, d.Revoked,
+            d.Online, d.Direct != null, d.Direct?.LanHosts.Count > 0, d.Direct?.GlobalHosts.Count > 0);
 
     /// <summary>Android 的 device_current / device_revoked：两个都命中时"已吊销"说话，因为它是更能改变结论的那个事实。</summary>
     public string StatusText => Revoked ? "已吊销" : Current ? "当前设备" : string.Empty;
+
+    /// <summary>直连地址的通路，与 Android 设备行同一口径：有私网地址先写 LAN，否则算 IPv6。</summary>
+    public string RouteText => LanDirect ? "局域网" : V6Direct ? "IPv6" : "直连";
+
+    /// <summary>在线只说明长连接在；能不能直接传文件还要看它报过直连地址。</summary>
+    public string PresenceText => Revoked ? "—" : Online ? (HasDirect ? "在线 · " + RouteText : "在线") : "离线";
 
     /// <summary>已吊销的设备不再上线，"最近在线"这一格就写它停止的时刻而不是留一个旧时间。</summary>
     public string LastSeenText => TimeFormat.Stamp(LastSeenAt);
 
     /// <summary>吊销按钮只在"不是本机、也还没吊销"的那一行出现——吊销自己等于把自己踢下线，吊销已经吊销的那台无事可做。</summary>
     public bool CanRevoke => !Revoked && !Current;
+
+    /// <summary>离线也能发文字（服务端先落库）；直传文件要等对方在线，所以按钮文案分两种。</summary>
+    public bool CanChat => !Revoked && !Current;
+
+    public string ChatText => Online ? "聊天" : "留言";
 }
 
 /// <summary>

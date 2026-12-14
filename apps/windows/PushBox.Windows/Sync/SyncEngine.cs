@@ -142,6 +142,12 @@ public sealed class SyncEngine : IPushObserver
     /// "游标没变"不等于"没有新东西"，窗口的重画不能只挂在状态变更上。</summary>
     public event Action? MessageApplied;
 
+    /// <summary>同 Space 设备上下线；窗口需要自己转回 Dispatcher。</summary>
+    public event Action<PresenceFrame>? PresenceChanged;
+
+    /// <summary>设备单聊实时帧（含文件状态回写）；不落本地库，聊天窗自己维护一份内存列表。</summary>
+    public event Action<DeviceMessageFrame>? DeviceMessageReceived;
+
     /// <summary>状态变化可能在任意线程上触发：W12 订阅后要自己转回 Dispatcher。</summary>
     public event Action<SyncState>? StateChanged;
 
@@ -426,6 +432,12 @@ public sealed class SyncEngine : IPushObserver
                 break;
             case ConfigFrame config:
                 await ApplyConfigAsync(config, ct);
+                break;
+            case PresenceFrame presence:
+                PresenceChanged?.Invoke(presence);
+                break;
+            case DeviceMessageFrame deviceMessage:
+                DeviceMessageReceived?.Invoke(deviceMessage);
                 break;
             case SimpleFrame { Kind: FrameTypes.ResumeOk }:
             {

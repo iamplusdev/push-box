@@ -631,6 +631,10 @@ private fun MainShell(identity: Identity,
     var channelSheet by rememberSaveable { mutableStateOf(false) }
     // 频道详情也由这一层管：顶栏要换成返回箭头，底栏再点一次「频道」要能回到列表
     var openChannelDetail by rememberSaveable { mutableStateOf<String?>(null) }
+    // 设备单聊覆盖整个内容区；只存三把字符串，转屏/进程回收后仍能回到同一台设备
+    var openDeviceId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openDeviceName by rememberSaveable { mutableStateOf("") }
+    var openDevicePlatform by rememberSaveable { mutableStateOf("") }
     // null 是"还没读到第一帧"，与"一条会话都没有"必须分开：
     // 冷启动时把空列表当结果，列表页会先闪一屏"还没有会话"。
     val messagesVm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
@@ -672,6 +676,13 @@ private fun MainShell(identity: Identity,
     if (detail != null) {
         ConversationDetail(app, detail.conversation, detail.focusMsgId,
             onBack = { showConversation(null) })
+        return
+    }
+    val chattingDevice = openDeviceId
+    if (chattingDevice != null) {
+        DeviceChatDetail(identity,
+            DevicePeer(chattingDevice, openDeviceName, openDevicePlatform),
+            onBack = { openDeviceId = null })
         return
     }
 
@@ -761,7 +772,12 @@ private fun MainShell(identity: Identity,
                     addOpen = channelSheet, onAddOpenChange = { channelSheet = it },
                     detailChannelNo = openChannelDetail, onOpenDetail = { openChannelDetail = it })
                 else -> SettingsTab(identity, openSettingsPage,
-                    onPage = { settingsPage = it?.name }, modifier = content, onLogout = onLogout)
+                    onPage = { settingsPage = it?.name }, modifier = content, onLogout = onLogout,
+                    onOpenDeviceChat = { dev ->
+                        openDeviceId = dev.deviceId
+                        openDeviceName = dev.name
+                        openDevicePlatform = dev.platform
+                    })
             }
         }
     }

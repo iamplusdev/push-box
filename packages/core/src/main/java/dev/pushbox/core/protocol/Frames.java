@@ -30,6 +30,10 @@ public final class Frames {
    * 它只负责"在线的那一端即刻知道"，不承担可靠性。
    */
   public static final String T_CONFIG = "config";
+  /** 同 Space 设备的在线状态变化；不带 seq，进聊天页时仍以设备列表为准。 */
+  public static final String T_PRESENCE = "presence";
+  /** 同 Space 设备单聊消息；文件正文不走这里，只带元数据与直连状态。 */
+  public static final String T_DEVICE_MESSAGE = "dm";
 
   public static final String R_SECRET_ROTATED = "secret_rotated";
   public static final String R_CHANNEL_UPDATED = "channel_updated";
@@ -200,6 +204,36 @@ public final class Frames {
   public record AuthFail(@JsonProperty("t") String t, String error) {
     public static AuthFail of(String error) {
       return new AuthFail(T_AUTH_FAIL, error);
+    }
+  }
+
+  public record Presence(@JsonProperty("t") String t,
+      @JsonProperty("device_id") String deviceId,
+      boolean online) {
+    public static Presence of(String deviceId, boolean online) {
+      return new Presence(T_PRESENCE, deviceId, online);
+    }
+  }
+
+  /** 文件直连状态：none=纯文字/无文件，pending=等待直连，sent=对方已完成，failed=直连失败。 */
+  public record DeviceMessage(@JsonProperty("t") String t,
+      long seq,
+      String id,
+      @JsonProperty("from_device") String fromDevice,
+      @JsonProperty("to_device") String toDevice,
+      String kind,
+      String body,
+      @JsonProperty("file_name") String fileName,
+      @JsonProperty("file_size") Long fileSize,
+      @JsonProperty("file_mime") String fileMime,
+      @JsonProperty("file_sha256") String fileSha256,
+      @JsonProperty("file_status") String fileStatus,
+      @JsonProperty("created_at") long createdAt) {
+    public static DeviceMessage of(long seq, String id, String fromDevice, String toDevice,
+        String kind, String body, String fileName, Long fileSize, String fileMime,
+        String fileSha256, String fileStatus, long createdAt) {
+      return new DeviceMessage(T_DEVICE_MESSAGE, seq, id, fromDevice, toDevice, kind, body,
+          fileName, fileSize, fileMime, fileSha256, fileStatus, createdAt);
     }
   }
 }

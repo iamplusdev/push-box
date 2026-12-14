@@ -42,7 +42,9 @@ class PushService : Service() {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, app.notifier.serviceNotification(false), type)
-        engine = SyncEngine(app.dao, app.identity, app.notifier, app.endpoints) { identity ->
+        engine = SyncEngine(app.dao, app.identity, app.notifier, app.endpoints,
+            onPresence = app::onPeerPresence,
+            onDeviceMessage = app::onDeviceMessage) { identity ->
             app.api(identity)
         }
         // 把连接状态镜像到 App 单例，UI 顶栏才能显示真实的"已连接/连接中/未连接"
@@ -60,6 +62,8 @@ class PushService : Service() {
             }
         }
         registerNetworkListener()
+        // 同 Space 设备直传的监听端口只在本服务活着时开；登记出去的是字面地址，服务端不探活。
+        app.peerTransfer.start()
         // 常驻之外再挂一层 WorkManager 兜底：被 ROM 杀掉时周期用 REST 补缺口（§7.2 D18）
         SyncWorker.schedule(this)
     }
@@ -78,6 +82,7 @@ class PushService : Service() {
             }
             identity = loaded
             engine?.start(loaded)
+            App.get(applicationContext).peerTransfer.register(loaded)
         }
         return START_STICKY
     }
@@ -89,7 +94,9 @@ class PushService : Service() {
             }
         }
         callback = null
+        identity = null
         engine?.stop()
+        App.get(applicationContext).peerTransfer.stop()
         scope.cancel()
         super.onDestroy()
     }
@@ -119,7 +126,10 @@ class PushService : Service() {
     private fun onNetworkChanged() {
         App.get(applicationContext).endpoints.invalidate()
         val live = identity ?: return
-        scope.launch { engine?.retryNow(live) }
+        scope.launch {
+            engine?.retryNow(live)
+            App.get(applicationContext).peerTransfer.register(live)
+        }
     }
 
     companion object {

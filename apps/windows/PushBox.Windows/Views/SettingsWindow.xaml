@@ -19,6 +19,17 @@
             <ResourceDictionary Source="/PushBox.Windows;component/Themes/Inputs.xaml" />
         </ResourceDictionary.MergedDictionaries>
 
+        <!-- 设备行里的"聊天"：本机与已吊销的行不出现，其余按在线与否只是文案不同 -->
+        <Style x:Key="DeviceChatButton" TargetType="Button" BasedOn="{StaticResource Button.Secondary}">
+            <Setter Property="Padding" Value="10,2" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanChat}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
         <!-- 导航项样式：增加圆角、过渡效果与键盘焦点框（Tab 到哪一项要看得见） -->
         <Style x:Key="NavItemStyle" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource Fg.Primary}" />
@@ -500,18 +511,22 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" Style="{DynamicResource Text.Small}" Width="170"
+                                    <TextBlock Text="{Binding Name}" Style="{DynamicResource Text.Small}" Width="130"
                                                TextTrimming="CharacterEllipsis"
                                                Foreground="{DynamicResource Fg.Primary}" />
-                                    <TextBlock Text="{Binding DeviceId}" Style="{DynamicResource Text.Label}" Width="190"
+                                    <TextBlock Text="{Binding DeviceId}" Style="{DynamicResource Text.Label}" Width="150"
                                                FontFamily="{DynamicResource Font.Code}"
                                                Foreground="{DynamicResource Fg.Secondary}" />
-                                    <TextBlock Text="{Binding Platform}" Style="{DynamicResource Text.Label}" Width="80"
+                                    <TextBlock Text="{Binding Platform}" Style="{DynamicResource Text.Label}" Width="60"
                                                Foreground="{DynamicResource Fg.Secondary}" />
-                                    <TextBlock Text="{Binding LastSeenText}" Style="{DynamicResource Text.Label}" Width="80"
+                                    <TextBlock Text="{Binding PresenceText}" Style="{DynamicResource Text.Label}" Width="82"
                                                Foreground="{DynamicResource Fg.Secondary}" />
-                                    <TextBlock Text="{Binding StatusText}" Style="{DynamicResource Text.Label}"
+                                    <TextBlock Text="{Binding LastSeenText}" Style="{DynamicResource Text.Label}" Width="76"
+                                               Foreground="{DynamicResource Fg.Secondary}" />
+                                    <TextBlock Text="{Binding StatusText}" Style="{DynamicResource Text.Label}" Width="58"
                                                Foreground="{DynamicResource Accent}" />
+                                    <Button Content="{Binding ChatText}" Click="OnChatDevice"
+                                            Style="{StaticResource DeviceChatButton}" />
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>

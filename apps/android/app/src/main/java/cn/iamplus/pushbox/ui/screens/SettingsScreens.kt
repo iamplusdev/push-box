@@ -195,7 +195,8 @@ internal enum class SettingsPage(@param:StringRes val title: Int) {
 
 @Composable
 internal fun SettingsTab(identity: Identity, page: SettingsPage?, onPage: (SettingsPage?) -> Unit,
-    modifier: Modifier, onLogout: () -> Unit) {
+    modifier: Modifier, onLogout: () -> Unit,
+    onOpenDeviceChat: (PushBoxApi.DeviceInfo) -> Unit = {}) {
     val app = App.get(LocalContext.current)
     // 二级页共用一个实例：切页不丢正在拉的设备列表与更新进度，退出身份时随 ViewModelStore 一起清掉
     val vm: SettingsViewModel = viewModel(factory = SettingsViewModel.factory(app))
@@ -205,7 +206,8 @@ internal fun SettingsTab(identity: Identity, page: SettingsPage?, onPage: (Setti
     states.SaveableStateProvider(page?.name ?: "root") {
         when (page) {
             null -> SettingsRoot(identity, modifier, onPage)
-            SettingsPage.Connect -> SettingsConnectPage(identity, vm, modifier, onLogout)
+            SettingsPage.Connect -> SettingsConnectPage(identity, vm, modifier, onLogout,
+                onOpenDeviceChat)
             SettingsPage.Notify -> SettingsNotifyPage(identity, vm, modifier)
             SettingsPage.Security -> SettingsSecurityPage(modifier)
             SettingsPage.KeepAlive -> SettingsKeepAlivePage(modifier)
@@ -367,7 +369,7 @@ internal fun SettingsRoot(identity: Identity, modifier: Modifier, onPage: (Setti
 /** 二级页「接入与设备」：当前地址、设备身份与恢复码、本空间全部设备。 */
 @Composable
 internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modifier: Modifier,
-    onLogout: () -> Unit) {
+    onLogout: () -> Unit, onOpenDeviceChat: (PushBoxApi.DeviceInfo) -> Unit = {}) {
     var showConfirm by remember { mutableStateOf(false) }
     var revealCode by remember { mutableStateOf(false) }
     var rotateConfirm by remember { mutableStateOf(false) }
@@ -473,7 +475,8 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
                     Text(stringResource(R.string.devices_none),
                         style = MaterialTheme.typography.bodyMedium)
                 else -> list?.forEach { dev ->
-                    DeviceRow(dev, busy = busyDevice, onRevoke = { revokeTarget = dev })
+                    DeviceRow(dev, busy = busyDevice, onRevoke = { revokeTarget = dev },
+                        onChat = { onOpenDeviceChat(dev) })
                 }
             }
             TextButton(enabled = !busyDevice, onClick = { vm.reloadDevices(identity) }) {

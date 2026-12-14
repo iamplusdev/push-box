@@ -11,6 +11,7 @@ using PushBox.Windows.Logging;
 using PushBox.Windows.Media;
 using PushBox.Windows.Net;
 using PushBox.Windows.Notify;
+using PushBox.Windows.Peer;
 using PushBox.Windows.Settings;
 using PushBox.Windows.Sync;
 using PushBox.Windows.Themes;
@@ -41,6 +42,8 @@ public partial class App : Application
     private MediaLoader? _media;
     private ConversationTally? _tally;
     private ToastNotifier? _notifier;
+    private PeerTransferService? _peer;
+    private DeviceChatWindow? _chat;
 
     /// <summary>交给引擎的"前台看着哪条"探针。这里存窗口对象本身，是因为谓词在同步线程上被调用，
     /// 而 <c>Application.MainWindow</c> 是 DispatcherObject 的属性——同步线程上一读就抛
@@ -238,6 +241,8 @@ public partial class App : Application
     {
         _client.Endpoints.Invalidate();
         _engine?.RetryNow();
+        // 网卡换了，本机可被同 Space 设备访问的地址也跟着换；重报一次，手机那边才连得上
+        _ = RegisterPeerAsync();
     }
 
     /// <summary>日志与安装包说的是同一个版本号，来源只有 csproj 里那一个 <c>&lt;Version&gt;</c>。</summary>
@@ -297,7 +302,20 @@ public partial class App : Application
             // 前台正看着的会话来消息就不弹：窗那边只维护一份"看着哪条"的快照，引擎在同步线程上读它。
             // 这里绝不能写成 `MainWindow as MainWindow`——Application.MainWindow 跨线程取值会抛
             isWatched: (channelNo, senderId) => _watchProbe?.IsWatching(channelNo, senderId) == true);
-        engine.StateChanged += state => reporter.SetOnline(state is SyncState.Online);
+        engine.StateChanged += state =>
+        {
+            reporter.SetOnline(state is SyncState.Online);
+            // 服务端重启后直连登记表是空的；长连接重新上线的那一刻补报一次
+            if (state is SyncState.Online) _ = RegisterPeerAsync();
+        };
+        if (!_engineChatWired)
+        {
+            _engineChatWired = true;
+            engine.DeviceMessageReceived += frame => _chat?.HandleMessage(frame);
+        }
+        // 直传监听归应用：关掉聊天窗发送也不中断，也因此只在这里起一次
+        var peer = _peer ??= new PeerTransferService(_client, identities);
+        peer.Start();
 
         var window = new MainWindow(db, identities, reporter,
             new DeleteReporter(db, identities, _client, media),
@@ -332,6 +350,7 @@ public partial class App : Application
         // 而"同步循环崩了"是顶栏卡在'连接中'唯一的解释，必须当场落一行。观察者只重抛不了什么，
         // 它只读异常类型名（Message 一律不进日志），所以这里也不用怕它把正文带出去。
         var loop = engine.Start(identities.Load());
+        _ = RegisterPeerAsync();
         // 开屏不能只等着"下一条消息"把历史带进来：一台刚注册完、服务端还没再发过消息的机器
         // 永远收不到 resume_gap 帧，于是主界面开出来是一片空白。手机那边 join 完立刻回放，PC 对齐。
         _ = RestoreHistoryAsync(window);
@@ -342,6 +361,54 @@ public partial class App : Application
                     faulted.Exception == null ? "unknown" : faulted.Exception.GetBaseException().GetType().Name),
                 TaskContinuationOptions.OnlyOnFaulted);
         }
+    }
+
+    /// <summary>开工那条 Task 的观察者是否挂过，见 <see cref="_loopWatched"/>；dm 转发同理只挂一次。</summary>
+    private bool _engineChatWired;
+
+    /// <summary>
+    /// 本机直连地址登记。失败只影响"别人能不能直传给我"，不影响文字消息；
+    /// 离线/服务端暂时连不上是常态，下次网络切换或重开窗口会再报。
+    /// </summary>
+    private async Task RegisterPeerAsync()
+    {
+        var peer = _peer;
+        var identities = _identities;
+        if (peer is null || identities is null || !identities.Exists()) return;
+        try
+        {
+            await peer.RegisterAsync(identities.Load()).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Debug.WriteLine("直连地址登记失败：" + e.GetType().Name);
+        }
+    }
+
+    /// <summary>设置页设备行点"聊天"：同一时间只留一扇，换设备就换内容。</summary>
+    private void OpenDeviceChat(DeviceRow row)
+    {
+        var peer = _peer;
+        if (peer is null) return;
+        if (_chat is { } open)
+        {
+            if (open.PeerId == row.DeviceId)
+            {
+                open.Activate();
+                return;
+            }
+
+            open.Close();
+        }
+
+        var identities = _identities ??= new IdentityStore();
+        var window = new DeviceChatWindow(_client, identities, peer, row, VisibleMainWindow);
+        _chat = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_chat, window)) _chat = null;
+        };
+        window.Show();
     }
 
     /// <summary>
@@ -498,6 +565,7 @@ public partial class App : Application
         {
             Owner = VisibleMainWindow
         };
+        window.DeviceChatRequested += OpenDeviceChat;
         if (panel is not null) window.ShowPanel(panel);
         // 频道换发号码、归档这些改动会让服务端广播 config 帧，也可能在帧到之前就想看一眼结果；
         // 关窗时补一次重画，主界面就不会停留在设置之前的那一份会话名与角标上
@@ -568,6 +636,12 @@ public partial class App : Application
             var reset = new SpaceReset(
                 stopSync: async () =>
                 {
+                    _chat?.Close();
+                    _chat = null;
+                    // 直传监听按空间开：退出空间后旧目录/旧对端都不该再收任何连接
+                    _peer?.Dispose();
+                    _peer = null;
+                    _engineChatWired = false;
                     if (_engine is not { } engine) return;
                     _engine = null;
                     await engine.StopAsync();
@@ -646,6 +720,7 @@ public partial class App : Application
         NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
         _engine?.Stop();
+        _peer?.Dispose();
         _tray?.Dispose();
         _handoff?.Dispose();
         _db?.Dispose();

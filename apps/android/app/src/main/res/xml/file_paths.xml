@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FileProvider 暴露的目录：只有 cacheDir/updates 下的自更新 APK 需要交给系统安装器读。 -->
+<!-- FileProvider 暴露的目录：自更新 APK + 设备直传收到的文件。 -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <files-path name="peer" path="peer/" />
 </paths>

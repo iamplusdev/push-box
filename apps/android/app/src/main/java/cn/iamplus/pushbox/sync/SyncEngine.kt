@@ -9,7 +9,9 @@ import cn.iamplus.pushbox.net.MessageFrame
 import cn.iamplus.pushbox.net.MediaReadyFrame
 import cn.iamplus.pushbox.net.toSlotBlob
 import cn.iamplus.pushbox.net.ConfigFrame
+import cn.iamplus.pushbox.net.DeviceMessageFrame
 import cn.iamplus.pushbox.net.EndpointSelector
+import cn.iamplus.pushbox.net.PresenceFrame
 import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.net.PushConnection
 import cn.iamplus.pushbox.net.ReadFrame
@@ -43,6 +45,10 @@ class SyncEngine(
     private val store: IdentityStore,
     private val notifier: Notifier,
     private val endpoints: EndpointSelector? = null,
+    /** 同 Space 设备上下线；只是提示，进列表页以 REST 的设备快照为准。 */
+    private val onPresence: (PresenceFrame) -> Unit = {},
+    /** 同 Space 设备单聊帧；UI 层决定要不要落缓存，入库不归这里。 */
+    private val onDeviceMessage: (DeviceMessageFrame) -> Unit = {},
     /** 服务器地址是可配的（§11.1 联调用局域网 IP），所以按 identity 现取。 */
     private val apiFactory: (Identity) -> PushBoxApi,
 ) {
@@ -133,6 +139,14 @@ class SyncEngine(
 
                     override fun onConfig(config: ConfigFrame) {
                         scope.launch { applyConfig(identity, config) }
+                    }
+
+                    override fun onPresence(presence: PresenceFrame) {
+                        onPresence(presence)
+                    }
+
+                    override fun onDeviceMessage(message: DeviceMessageFrame) {
+                        onDeviceMessage(message)
                     }
 
                     override fun onConnected() {

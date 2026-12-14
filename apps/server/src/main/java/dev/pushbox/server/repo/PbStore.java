@@ -70,7 +70,7 @@ public class PbStore {
 
   public List<Row> listDevices(String groupId) {
     return Db.selectListBySql("""
-        SELECT device_id, name, platform, created_at, last_seen_at, revoked_at
+        SELECT device_id, name, platform, device_pubkey, enc_pubkey, created_at, last_seen_at, revoked_at
         FROM devices WHERE group_id = ? ORDER BY created_at""", groupId);
   }
 
@@ -99,6 +99,50 @@ public class PbStore {
     return Db.updateBySql("""
         UPDATE devices SET revoked_at = ?, token = CONCAT('revoked_', device_id)
         WHERE device_id = ? AND group_id = ? AND revoked_at IS NULL""", now, deviceId, groupId);
+  }
+
+  // ---------- device_messages（同 Space 设备单聊） ----------
+
+  public void insertDeviceMessage(String msgId, String groupId, String fromDevice, String toDevice,
+      String kind, String body, String fileName, Long fileSize, String fileMime,
+      String fileSha256, String fileStatus, long now) {
+    Db.insertBySql("""
+        INSERT INTO device_messages (msg_id, group_id, from_device, to_device, kind, body,
+                                     file_name, file_size, file_mime, file_sha256, file_status, created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+        msgId, groupId, fromDevice, toDevice, kind, body, fileName, fileSize, fileMime,
+        fileSha256, fileStatus, now);
+  }
+
+  public Row findDeviceMessage(String groupId, String msgId) {
+    return Db.selectOneBySql(
+        "SELECT * FROM device_messages WHERE group_id = ? AND msg_id = ?", groupId, msgId);
+  }
+
+  /** 两台设备之间的历史，按 seq 正序。pair 条件包含两个方向。 */
+  public List<Row> listDeviceMessages(String groupId, String a, String b, long afterSeq, int limit) {
+    return Db.selectListBySql("""
+        SELECT * FROM device_messages
+        WHERE group_id = ? AND seq > ?
+          AND ((from_device = ? AND to_device = ?) OR (from_device = ? AND to_device = ?))
+        ORDER BY seq LIMIT ?""", groupId, afterSeq, a, b, b, a, limit);
+  }
+
+  public long latestDeviceMessageSeq(String groupId, String a, String b) {
+    Object seq = Db.selectObject("""
+        SELECT COALESCE(MAX(seq), 0) FROM device_messages
+        WHERE group_id = ?
+          AND ((from_device = ? AND to_device = ?) OR (from_device = ? AND to_device = ?))""",
+        groupId, a, b, b, a);
+    return seq instanceof Number number ? number.longValue() : 0L;
+  }
+
+  public int updateDeviceMessageFileStatus(String groupId, String msgId, String fromDevice,
+      String status) {
+    return Db.updateBySql("""
+        UPDATE device_messages SET file_status = ?
+        WHERE group_id = ? AND msg_id = ? AND from_device = ?""",
+        status, groupId, msgId, fromDevice);
   }
 
   // ---------- channel_subscriptions（§5.2 频道接入） ----------

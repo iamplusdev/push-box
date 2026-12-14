@@ -89,11 +89,14 @@ public class PushRegistry {
       // 只关连接不摘映射，那条死连接会被以后每一条消息再"下发"一次
       close(previous, "同一设备的新连接接管");
     }
+    // 接管场景旧会话的 offline 不会发（byDevice 里已经是新会话），这里只补一条 online
+    broadcast(groupId, Frames.Presence.of(deviceId, true));
     return session;
   }
 
   public void close(Session session, String reason) {
-    byDevice.remove(session.deviceId, session);
+    // 只有"这条还是当前会话"才算真离线；被新连接接管时 remove 返回 false，不能把新的也标离线
+    boolean wasLive = byDevice.remove(session.deviceId, session);
     // 只摘掉"这一条"：同一设备的新连接可能已经占住这个 deviceId 的槽位
     byGroup.computeIfPresent(session.groupId, (k, group) -> {
       group.remove(session.deviceId, session);
@@ -103,6 +106,9 @@ public class PushRegistry {
       session.outbound.close(CloseStatus.NORMAL.withReason(reason));
     } catch (IOException | IllegalStateException e) {
       log.debug("关闭会话时忽略: {}", e.getMessage());
+    }
+    if (wasLive) {
+      broadcast(session.groupId, Frames.Presence.of(session.deviceId, false));
     }
   }
 

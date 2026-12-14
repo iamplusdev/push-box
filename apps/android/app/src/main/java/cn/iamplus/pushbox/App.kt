@@ -36,6 +36,10 @@ class App : android.app.Application() {
     lateinit var endpoints: cn.iamplus.pushbox.net.EndpointSelector
         private set
 
+    /** 设备间直传：监听端口/发送/落盘都在这里，PushService 负责起停与地址登记。 */
+    lateinit var peerTransfer: cn.iamplus.pushbox.peer.DirectTransfer
+        private set
+
     /** 所有业务请求共用一个选路器；未填 IPv6 地址时它直接返回 EdgeOne 入口。 */
     fun api(identity: cn.iamplus.pushbox.data.Identity): cn.iamplus.pushbox.net.PushBoxApi =
         cn.iamplus.pushbox.net.PushBoxApi(identity.baseUrl, http, endpoints)
@@ -45,6 +49,23 @@ class App : android.app.Application() {
 
     /** §7.3 未读总数：App 冷启和每次 DAO 变化都刷新，PushService 借此更新常驻通知的 number。 */
     val totalUnread = MutableStateFlow(0)
+
+    /** 同 Space 设备的实时在线表；断线期间的变更会丢，设备页以 DeviceInfo.online 为准。 */
+    val peerPresence = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    /** 设备单聊实时帧。没有 replay：聊天页打开时先拉历史，之后靠这条流追加。 */
+    val deviceMessages = kotlinx.coroutines.flow.MutableSharedFlow<cn.iamplus.pushbox.net.DeviceMessageFrame>(
+        extraBufferCapacity = 64,
+    )
+
+    fun onPeerPresence(presence: cn.iamplus.pushbox.net.PresenceFrame) {
+        if (presence.deviceId.isBlank()) return
+        peerPresence.value = peerPresence.value + (presence.deviceId to presence.online)
+    }
+
+    fun onDeviceMessage(message: cn.iamplus.pushbox.net.DeviceMessageFrame) {
+        deviceMessages.tryEmit(message)
+    }
 
     /** 通知总开关，"我的"页可切换；Notifier 在弹通知前读它。 */
     val notificationsEnabled = MutableStateFlow(true)
@@ -288,6 +309,7 @@ class App : android.app.Application() {
             .fallbackToDestructiveMigration()
             .build()
         notifier = Notifier(this)
+        peerTransfer = cn.iamplus.pushbox.peer.DirectTransfer(this)
         http = OkHttpClient.Builder()
             .callTimeout(30, TimeUnit.SECONDS)
             .build()

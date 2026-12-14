@@ -30,6 +30,15 @@ public final class DeviceApi {
       String name,
       String platform) {}
 
+  /**
+   * 直连监听地址：port 是本机 TCP 端口，hosts 是同一端口可被同 Space 设备尝试的候选地址
+   * （局域网 IPv4 / 全局 IPv6）。地址由设备经签名请求上报，服务端只做转发，不探测。
+   */
+  public record DirectEndpoint(
+      int port,
+      java.util.List<String> hosts,
+      @JsonProperty("updated_at") long updatedAt) {}
+
   public record DeviceView(
       @JsonProperty("device_id") String deviceId,
       String name,
@@ -37,5 +46,9 @@ public final class DeviceApi {
       @JsonProperty("created_at") Long createdAt,
       @JsonProperty("last_seen_at") Long lastSeenAt,
       @JsonProperty("revoked_at") Long revokedAt,
-      @JsonProperty("current") boolean current) {}
+      @JsonProperty("current") boolean current,
+      @JsonProperty("online") boolean online,
+      @JsonProperty("sign_pubkey") String signPubkey,
+      @JsonProperty("enc_pubkey") String encPubkey,
+      DirectEndpoint direct) {}
 }

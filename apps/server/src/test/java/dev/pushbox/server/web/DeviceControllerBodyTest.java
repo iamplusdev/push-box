@@ -14,6 +14,7 @@ import dev.pushbox.server.repo.PbStore;
 import dev.pushbox.server.service.ChannelService;
 import dev.pushbox.server.service.ConfigNotifier;
 import dev.pushbox.server.service.DeviceService;
+import dev.pushbox.server.service.DirectEndpointRegistry;
 import dev.pushbox.server.service.ServerKeys;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
@@ -46,10 +47,11 @@ class DeviceControllerBodyTest {
   private final ConfigNotifier config = mock(ConfigNotifier.class);
   private final ServerKeys keys = mock(ServerKeys.class);
   private final PushRegistry registry = mock(PushRegistry.class);
+  private final DirectEndpointRegistry direct = mock(DirectEndpointRegistry.class);
   private final ChannelController channelController =
       new ChannelController(channels, guard, store, config);
   private final DeviceController deviceController =
-      new DeviceController(devices, guard, keys, registry, config);
+      new DeviceController(devices, guard, keys, registry, config, direct, store);
 
   /** seal 在真机上要 X25519 密钥对，形态也不止 Map；这一层只关心解析有没有把请求送到 service。 */
   private void echoSeal() {

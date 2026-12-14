@@ -34,6 +34,10 @@ object Wire {
     const val T_PONG = "pong"
     const val T_RESUME_OK = "resume_ok"
     const val T_RESUME_GAP = "resume_gap"
+    /** 同 Space 设备在线状态变化。 */
+    const val T_PRESENCE = "presence"
+    /** 同 Space 设备单聊；文件只带元数据，正文走设备间直连。 */
+    const val T_DEVICE_MESSAGE = "dm"
 
     fun parse(json: String): JsonNode? = try {
         Json.MAPPER.readTree(json)
@@ -175,6 +179,28 @@ data class ConfigFrame(
 
 data class ResumeGap(val missingFrom: Long, val latestSeq: Long)
 
+/** 设备在线状态；断线期间的这类帧会丢，进设备页/聊天页时以设备列表为准。 */
+data class PresenceFrame(val deviceId: String, val online: Boolean)
+
+/** 同 Space 设备单聊消息。fileStatus: none / pending / sent / failed。 */
+data class DeviceMessageFrame(
+    val seq: Long,
+    val msgId: String,
+    val fromDevice: String,
+    val toDevice: String,
+    val kind: String,
+    val body: String?,
+    val fileName: String?,
+    val fileSize: Long,
+    val fileMime: String?,
+    val fileSha256: String?,
+    val fileStatus: String,
+    val createdAt: Long,
+) {
+    val isFile: Boolean get() = kind == "file"
+    val text: String get() = body.orEmpty()
+}
+
 /** §5.3 read：他端把某会话读到 last_read_seq，本端据此即时消红点（D9 多端同步）。 */
 data class ReadFrame(
     val channelNo: String,
@@ -283,6 +309,31 @@ fun JsonNode.toResumeGap(): ResumeGap = ResumeGap(
     missingFrom = long("missing_from"),
     latestSeq = long("latest_seq"),
 )
+
+fun JsonNode.toPresence(): PresenceFrame? =
+    if (path("t").asText() != Wire.T_PRESENCE) null else PresenceFrame(
+        deviceId = str("device_id").orEmpty(),
+        online = boolean("online", false),
+    )
+
+fun JsonNode.toDeviceMessage(): DeviceMessageFrame? =
+    if (path("t").asText() != Wire.T_DEVICE_MESSAGE) null else {
+        val id = str("id").orEmpty()
+        if (id.isBlank()) null else DeviceMessageFrame(
+            seq = long("seq"),
+            msgId = id,
+            fromDevice = str("from_device").orEmpty(),
+            toDevice = str("to_device").orEmpty(),
+            kind = str("kind") ?: "text",
+            body = str("body"),
+            fileName = str("file_name"),
+            fileSize = long("file_size"),
+            fileMime = str("file_mime"),
+            fileSha256 = str("file_sha256"),
+            fileStatus = str("file_status") ?: "none",
+            createdAt = long("created_at"),
+        )
+    }
 
 fun JsonNode.toRead(): ReadFrame? = if (path("t").asText() != Wire.T_READ) null else ReadFrame(
     channelNo = str("channel_no").orEmpty(),

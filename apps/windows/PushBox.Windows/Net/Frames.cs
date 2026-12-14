@@ -33,6 +33,12 @@ public static class FrameTypes
 
     /// <summary>§5.3 config：凭证或配置在服务端变了，客户端要自己决定重拉什么（不是错误帧）。</summary>
     public const string Config = "config";
+
+    /// <summary>同 Space 设备上下线。</summary>
+    public const string Presence = "presence";
+
+    /// <summary>同 Space 设备单聊；文件只带元数据，字节走设备间直连。</summary>
+    public const string DeviceMessage = "dm";
 }
 
 public abstract record Frame(string Kind);
@@ -104,6 +110,17 @@ public sealed record ResumeGapFrame(long MissingFrom, long LatestSeq) : Frame(Fr
 public sealed record ConfigFrame(string Reason, string? ChannelNo, string? DeviceId)
     : Frame(FrameTypes.Config);
 
+/// <summary>同 Space 设备上下线；断线期间的这类帧会丢，设备页以设备快照为准。</summary>
+public sealed record PresenceFrame(string DeviceId, bool Online) : Frame(FrameTypes.Presence);
+
+/// <summary>设备单聊消息；FileStatus: none / pending / sent / failed。</summary>
+public sealed record DeviceMessageFrame(long Seq, string Id, string FromDevice, string ToDevice,
+    string MessageKind, string? Body, string? FileName, long FileSize, string? FileMime, string? FileSha256,
+    string FileStatus, long CreatedAt) : Frame(FrameTypes.DeviceMessage)
+{
+    public bool IsFile => MessageKind == "file";
+}
+
 /// <summary>core/protocol/Frames.java 的 R_* 常量，逐字对齐（服务端加新值时这里认不出来就是"整面刷新"）。</summary>
 public static class ConfigReason
 {
@@ -165,9 +182,26 @@ public static class FrameParser
             FrameTypes.ResumeOk => new SimpleFrame(FrameTypes.ResumeOk),
             FrameTypes.Config => new ConfigFrame(Str(root, "reason") ?? "",
                 Str(root, "channel_no"), Str(root, "device_id")),
+            FrameTypes.Presence => new PresenceFrame(Str(root, "device_id") ?? "",
+                Bool(root, "online", false)),
+            FrameTypes.DeviceMessage => ReadDeviceMessage(root),
             _ => null
         };
     }
+
+    public static DeviceMessageFrame ReadDeviceMessage(JsonElement root) => new(
+        Long(root, "seq"),
+        Str(root, "id") ?? "",
+        Str(root, "from_device") ?? "",
+        Str(root, "to_device") ?? "",
+        Str(root, "kind") ?? "text",
+        Str(root, "body"),
+        Str(root, "file_name"),
+        Long(root, "file_size"),
+        Str(root, "file_mime"),
+        Str(root, "file_sha256"),
+        Str(root, "file_status") ?? "none",
+        Long(root, "created_at"));
 
     public static MessageFrame ReadMessage(JsonElement root) => new(
         Long(root, "seq"),

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -12,6 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using PushBox.Windows.Crypto;
 using PushBox.Windows.Data;
+using PushBox.Windows.Peer;
 
 namespace PushBox.Windows.Net;
 
@@ -91,11 +93,32 @@ public sealed record SenderEntry(string SenderId, bool Enabled)
 }
 
 /// <summary>§5.2 设备行：<see cref="DeviceInfo.Revoked"/> 为真就是已吊销，<see cref="Current"/> 是本机。</summary>
+public sealed record DirectEndpoint(int Port, IReadOnlyList<string> Hosts, long UpdatedAt)
+{
+    /// <summary>局域网地址（RFC1918 / ULA / link-local）。</summary>
+    public IReadOnlyList<string> LanHosts =>
+        Hosts.Where(h => PeerAddresses.IsPrivateHost(h)).ToList();
+
+    /// <summary>公网 IPv6：局域网不通时还能走原生 IPv6。</summary>
+    public IReadOnlyList<string> GlobalHosts =>
+        Hosts.Where(h => !PeerAddresses.IsPrivateHost(h)).ToList();
+}
+
 public sealed record DeviceInfo(string DeviceId, string Name, string Platform, long CreatedAt,
-    long LastSeenAt, long RevokedAt, bool Current)
+    long LastSeenAt, long RevokedAt, bool Current, bool Online = false, string? SignPubkey = null,
+    string? EncPubkey = null, DirectEndpoint? Direct = null)
 {
     public bool Revoked => RevokedAt > 0;
 }
+
+/// <summary>设备单聊的一页历史（双向合并，按 seq 升序）。</summary>
+public sealed record DeviceMessagePage(IReadOnlyList<DeviceMessageFrame> Messages, long LatestSeq);
+
+/// <summary>发一条设备单聊的结果：服务端回显的消息 + 对方此刻是否在线。</summary>
+public sealed record DeviceMessageSend(DeviceMessageFrame? Message, bool Delivered);
+
+/// <summary>文件直连只提交元数据；sha256 由发送端算，接收端落盘后复核。</summary>
+public sealed record OutgoingFile(string Name, long Size, string Mime, string Sha256);
 
 /// <summary>
 /// PUT 补丁：没填的字段一律不进正文——服务端把"没提交"与"提交 null"当成两件事，
@@ -723,10 +746,114 @@ public sealed class DeviceClient
             if (string.IsNullOrEmpty(id)) continue;
             list.Add(new DeviceInfo(id, Str(item, "name") ?? "", Str(item, "platform") ?? "",
                 Long(item, "created_at"), Long(item, "last_seen_at"), Long(item, "revoked_at"),
-                item.ValueKind == JsonValueKind.Object && Long(item, "current") != 0));
+                Long(item, "current") != 0, Flag(item, "online"),
+                Str(item, "sign_pubkey"), Str(item, "enc_pubkey"),
+                item.TryGetProperty("direct", out var direct) && direct.ValueKind == JsonValueKind.Object
+                    ? new DirectEndpoint((int)Long(direct, "port"),
+                        ReadStrings(direct, "hosts"), Long(direct, "updated_at"))
+                    : null));
         }
 
         return list;
+    }
+
+    /// <summary>上报本机直连监听：端口 + 当前可被同 Space 设备访问的字面 IPv4/IPv6 地址。</summary>
+    public async Task RegisterDirectAsync(DeviceIdentity identity, int port,
+        IReadOnlyList<string> hosts, CancellationToken ct = default)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteNumber("port", port);
+            w.WriteStartArray("hosts");
+            foreach (var host in hosts) w.WriteStringValue(host);
+            w.WriteEndArray();
+            w.WriteEndObject();
+        }
+
+        using var _ = await SignedAsync(identity, HttpMethod.Post, DevicesPath + "/direct", null,
+            ms.ToArray(), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>设备单聊历史：双向合并，按 seq 升序；大文件只带元数据。</summary>
+    public async Task<DeviceMessagePage> DeviceMessagesAsync(DeviceIdentity identity, string peerId,
+        long afterSeq = 0, int limit = 200, CancellationToken ct = default)
+    {
+        var path = DevicesPath + "/" + Uri.EscapeDataString(peerId) + "/messages";
+        var query = "after_seq=" + afterSeq.ToString(CultureInfo.InvariantCulture)
+            + "&limit=" + limit.ToString(CultureInfo.InvariantCulture);
+        using var plain = await SignedAsync(identity, HttpMethod.Get, path, query, null, ct)
+            .ConfigureAwait(false);
+        var list = new List<DeviceMessageFrame>();
+        foreach (var item in Objects(plain.RootElement, "messages"))
+        {
+            var frame = FrameParser.ReadDeviceMessage(item);
+            if (frame.Id.Length > 0) list.Add(frame);
+        }
+
+        return new DeviceMessagePage(list, Long(plain.RootElement, "latest_seq"));
+    }
+
+    /// <summary>发一条设备单聊：文本进 body，文件只提交元数据，字节另走直连。</summary>
+    public async Task<DeviceMessageSend> SendDeviceMessageAsync(DeviceIdentity identity, string peerId,
+        string kind, string? body = null, OutgoingFile? file = null, CancellationToken ct = default)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("kind", kind);
+            if (body != null) w.WriteString("body", body);
+            if (file != null)
+            {
+                w.WriteStartObject("file");
+                w.WriteString("name", file.Name);
+                w.WriteNumber("size", file.Size);
+                w.WriteString("mime", file.Mime);
+                w.WriteString("sha256", file.Sha256);
+                w.WriteEndObject();
+            }
+
+            w.WriteEndObject();
+        }
+
+        var path = DevicesPath + "/" + Uri.EscapeDataString(peerId) + "/messages";
+        using var plain = await SignedAsync(identity, HttpMethod.Post, path, null, ms.ToArray(), ct)
+            .ConfigureAwait(false);
+        DeviceMessageFrame? message = null;
+        if (plain.RootElement.TryGetProperty("message", out var node)
+            && node.ValueKind == JsonValueKind.Object)
+        {
+            message = FrameParser.ReadDeviceMessage(node);
+        }
+
+        return new DeviceMessageSend(message, Flag(plain.RootElement, "delivered"));
+    }
+
+    /// <summary>直连结束后由发送端回报终态：pending / sent / failed。</summary>
+    public async Task<DeviceMessageFrame?> UpdateDeviceFileStatusAsync(DeviceIdentity identity,
+        string peerId, string msgId, string status, CancellationToken ct = default)
+    {
+        using var ms = new MemoryStream();
+        using (var w = new Utf8JsonWriter(ms))
+        {
+            w.WriteStartObject();
+            w.WriteString("status", status);
+            w.WriteEndObject();
+        }
+
+        var path = DevicesPath + "/" + Uri.EscapeDataString(peerId) + "/messages/"
+                   + Uri.EscapeDataString(msgId) + "/file-status";
+        using var plain = await SignedAsync(identity, HttpMethod.Post, path, null, ms.ToArray(), ct)
+            .ConfigureAwait(false);
+        if (plain.RootElement.TryGetProperty("message", out var node)
+            && node.ValueKind == JsonValueKind.Object)
+        {
+            return FrameParser.ReadDeviceMessage(node);
+        }
+
+        return null;
     }
 
     /// <summary>§5.2 远程吊销：作废 token 并即时踢掉那条在线连接（验收④）。</summary>
@@ -1098,6 +1225,17 @@ public sealed class DeviceClient
         foreach (var item in arr.EnumerateArray())
             if (item.ValueKind == JsonValueKind.Object) items.Add(item);
         return items;
+    }
+
+    internal static IReadOnlyList<string> ReadStrings(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return Array.Empty<string>();
+        var list = new List<string>();
+        foreach (var item in arr.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } s)
+                list.Add(s);
+        return list;
     }
 
     private static string Required(JsonElement root, string name)
