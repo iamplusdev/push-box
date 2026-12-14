@@ -33,6 +33,12 @@ class App : android.app.Application() {
         private set
     lateinit var http: OkHttpClient
         private set
+    lateinit var endpoints: cn.iamplus.pushbox.net.EndpointSelector
+        private set
+
+    /** 所有业务请求共用一个选路器；未填 IPv6 地址时它直接返回 EdgeOne 入口。 */
+    fun api(identity: cn.iamplus.pushbox.data.Identity): cn.iamplus.pushbox.net.PushBoxApi =
+        cn.iamplus.pushbox.net.PushBoxApi(identity.baseUrl, http, endpoints)
 
     /** 长连接状态由 PushService 内的 SyncEngine 镜像进来，UI 顶栏据此显示真实连接态。 */
     val connection = MutableStateFlow<SyncEngine.State>(SyncEngine.State.Idle)
@@ -285,6 +291,7 @@ class App : android.app.Application() {
         http = OkHttpClient.Builder()
             .callTimeout(30, TimeUnit.SECONDS)
             .build()
+        endpoints = cn.iamplus.pushbox.net.EndpointSelector(http)
         scope.launch { notificationsEnabled.value = identity.notificationsEnabled() }
         scope.launch { themeMode.value = identity.themeMode() }
         scope.launch { fontScale.value = identity.fontScale() }

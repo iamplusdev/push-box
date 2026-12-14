@@ -49,6 +49,7 @@ class IdentityStore(context: Context) {
             baseUrl = p[BASE_URL].orEmpty(),
             // 帧序号是每个连接各自从 0 开始的（服务端断连即丢状态），落库的只有会话游标
             lastSeq = p[LAST_SEQ]?.toLongOrNull() ?: 0L,
+            ipv6BaseUrl = p[IPV6_BASE_URL].orEmpty(),
         )
     }
 
@@ -100,6 +101,14 @@ class IdentityStore(context: Context) {
         if (recoveryCode != null) it[RECOVERY_CODE] = vault.seal(recoveryCode)
         if (serverPubFp != null) it[SERVER_FP] = serverPubFp
         it[BASE_URL] = baseUrl
+        // 换服务器/重新注册后旧的 IPv6 直连地址不再属于这份身份
+        it.remove(IPV6_BASE_URL)
+    }
+
+    /** IPv6 直连入口（可选）；空白即清空，之后只走 EdgeOne 入口。 */
+    suspend fun saveIpv6BaseUrl(url: String?) = store.edit {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isEmpty()) it.remove(IPV6_BASE_URL) else it[IPV6_BASE_URL] = trimmed
     }
 
     suspend fun saveServerPubFp(fp: String) = store.edit { it[SERVER_FP] = fp }
@@ -282,6 +291,7 @@ class IdentityStore(context: Context) {
         private val RECOVERY_CODE = stringPreferencesKey("recovery_code")
         private val SERVER_FP = stringPreferencesKey("server_fp")
         private val BASE_URL = stringPreferencesKey("base_url")
+        private val IPV6_BASE_URL = stringPreferencesKey("ipv6_base_url")
         private val LAST_SEQ = stringPreferencesKey("last_seq")
         private val SERVER_HISTORY = stringPreferencesKey("server_history")
         private val NOTIF_ENABLED = booleanPreferencesKey("notif_enabled")
@@ -328,6 +338,8 @@ data class Identity(
     val serverPubFp: String?,
     val baseUrl: String,
     val lastSeq: Long,
+    /** 可选的 IPv6 直连入口；为空时只使用 baseUrl（EdgeOne）。 */
+    val ipv6BaseUrl: String = "",
 )
 
 val Identity.encPublicKey: ByteArray get() = X25519.publicKeyOf(encPrivate)

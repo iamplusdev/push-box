@@ -207,6 +207,15 @@
     <string name="current_server">当前地址</string>
     <string name="change_server">更换服务器</string>
     <string name="change_server_desc">更换地址会清空本机身份、会话与消息，并用新地址重新注册。</string>
+    <string name="ipv6_direct_label">IPv6 直连地址（可选）</string>
+    <string name="ipv6_direct_placeholder">例如 https://v6.example.com</string>
+    <string name="ipv6_direct_desc">填 AAAA 子域名；本机有 IPv6 且直连探活成功时优先使用，否则自动回落到 EdgeOne 入口。可随时补填或清空。</string>
+    <string name="ipv6_direct_save">保存</string>
+    <string name="ipv6_direct_clear">清空</string>
+    <string name="ipv6_direct_invalid">地址格式不对，请填写 http:// 或 https:// 开头的站点根地址</string>
+    <string name="ipv6_direct_same_as_edge">IPv6 直连地址不能和 EdgeOne 地址相同</string>
+    <string name="ipv6_direct_saved">已保存 IPv6 直连地址，将自动探测并优先使用</string>
+    <string name="ipv6_direct_cleared">已清空 IPv6 直连地址，将只使用 EdgeOne 入口</string>
     <string name="device_name_label">设备名称</string>
     <string name="device_id_label">设备 ID</string>
     <string name="section_devices">设备与同步</string>

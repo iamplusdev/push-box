@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Threading;
 using PushBox.Windows.Controls;
@@ -74,6 +75,8 @@ public partial class App : Application
         // 都要查得到。挂钩也不等业务——装配阶段（注册表、托盘、窗口）恰恰是最容易起不来的那一段。
         AppLog.Start();
         AttachCrashHandlers();
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged;
 
         var exe = ExePath;
         _settings = ClientSettings.Load();
@@ -228,6 +231,13 @@ public partial class App : Application
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             AppLog.Unhandled("appdomain", args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => AppLog.Unhandled("task", args.Exception);
+    }
+
+    /// <summary>网络切换（Wi-Fi/蜂窝、拿到或丢掉 IPv6）后重新探测入口；正在退避的同步循环也立刻醒来重连。</summary>
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        _client.Endpoints.Invalidate();
+        _engine?.RetryNow();
     }
 
     /// <summary>日志与安装包说的是同一个版本号，来源只有 csproj 里那一个 <c>&lt;Version&gt;</c>。</summary>
@@ -633,6 +643,8 @@ public partial class App : Application
         // 顺序是有意的：先停引擎，再拆托盘——反过来就有一段"通知器还活着但托盘已经没了"的空档，
         // 那期间一条通知会走到一条已经 dispose 的气泡退路上。
         ThemeManager.StopFollowing();
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;
         _engine?.Stop();
         _tray?.Dispose();
         _handoff?.Dispose();

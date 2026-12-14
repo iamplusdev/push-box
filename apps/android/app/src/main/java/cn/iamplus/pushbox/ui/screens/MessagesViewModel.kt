@@ -182,7 +182,7 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
                 app.dao.clearConversation(row.channelNo, row.senderId)
             }
             try {
-                PushBoxApi(identity.baseUrl, app.http)
+                app.api(identity)
                     .clearConversation(identity, row.channelNo, row.senderId)
             } catch (e: CancellationException) {
                 throw e
@@ -205,7 +205,7 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
         val live = app.identity.load() ?: return
         viewModelScope.launch {
             try {
-                PushBoxApi(live.baseUrl, app.http).reportRead(live,
+                app.api(live).reportRead(live,
                     listOf(PushBoxApi.ReadEntry(row.channelNo, row.senderId, row.lastSeq)))
             } catch (e: CancellationException) {
                 throw e
@@ -221,7 +221,7 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
                 ?.let { ImageCache.evictMessage(it.msgId, it.mediaCount) }
             val live = app.identity.load() ?: return@launch
             try {
-                PushBoxApi(live.baseUrl, app.http).deleteMessage(live, row.msgId)
+                app.api(live).deleteMessage(live, row.msgId)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -236,7 +236,7 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             try {
                 val live = app.identity.load() ?: return@launch
-                val full = PushBoxApi(live.baseUrl, app.http).fulltext(live, msgId)
+                val full = app.api(live).fulltext(live, msgId)
                 full?.content?.takeIf { it.isNotBlank() }?.let {
                     withContext(Dispatchers.IO) { app.dao.applyFulltext(msgId, it) }
                 }

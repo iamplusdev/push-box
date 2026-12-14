@@ -194,13 +194,18 @@ public sealed class DeviceClient
     private readonly HttpClient _http;
     private readonly TimeSpan _timeout;
 
-    public DeviceClient(HttpClient? http = null, TimeSpan? timeout = null)
+    public DeviceClient(HttpClient? http = null, TimeSpan? timeout = null,
+        EndpointSelector? endpoints = null)
     {
         _timeout = timeout ?? TimeSpan.FromSeconds(15);
         _http = http ?? new HttpClient();
         // An injected client gets the same timeout when the caller asked for one explicitly
         if (http == null || timeout != null) _http.Timeout = _timeout;
+        Endpoints = endpoints ?? new EndpointSelector(_http);
     }
+
+    /// <summary>REST 与长连接共用同一个选路器：一次探测的结论对两条链路都生效。</summary>
+    public EndpointSelector Endpoints { get; }
 
     /// <summary>New Space (no recovery code) — the answer contains the recovery code, once.</summary>
     public Task<Enrollment> RegisterAsync(DeviceIdentity pending, string deviceName,
@@ -227,7 +232,7 @@ public sealed class DeviceClient
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Sign(request, identity, HistoryPath, query, null);
 
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(text, identity.EncPrivSeed, url);
         return ReadPage(plain.RootElement);
     }
@@ -248,7 +253,7 @@ public sealed class DeviceClient
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Sign(request, identity, HistoryBeforePath, wire, null);
 
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(text, identity.EncPrivSeed, url);
         return ReadPage(plain.RootElement);
     }
@@ -296,7 +301,7 @@ public sealed class DeviceClient
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Sign(request, identity, SearchPath, wire, null);
 
-        var body = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var body = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(body, identity.EncPrivSeed, url);
         return ReadSearchPage(plain.RootElement);
     }
@@ -339,7 +344,7 @@ public sealed class DeviceClient
         request.Content.Headers.ContentType = JsonMediaType;
         Sign(request, identity, ReadPath, null, body);
 
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(text, identity.EncPrivSeed, url);
         // 回答只有 {ok, updated}，报出去几条由服务端确认；缺这一项按 0 算，不影响游标已经生效
         return plain.RootElement.TryGetProperty("updated", out var el)
@@ -388,7 +393,7 @@ public sealed class DeviceClient
 
         // 回答是密封盒 {ok,id,deleted_at}：打开它这件事就是断言"回来的确实是本服务端正文"，
         // deleted_at 没有消费者（tombstone 帧自己带时间），所以不取
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var _ = OpenSealed(text, identity.EncPrivSeed, url);
     }
 
@@ -408,7 +413,7 @@ public sealed class DeviceClient
         using var request = new HttpRequestMessage(HttpMethod.Delete, url);
         Sign(request, identity, HistoryPath, query, null);
 
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         using var plain = OpenSealed(text, identity.EncPrivSeed, url);
         // 报出去多少条由服务端确认；缺这一项按 0 算，本机那半早就没显示了
         return plain.RootElement.TryGetProperty("deleted", out var el)
@@ -456,7 +461,7 @@ public sealed class DeviceClient
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Sign(request, identity, path, query, null);
-        return await SendBytesAsync(request, url, ct).ConfigureAwait(false);
+        return await SendBytesAsync(identity, request, url, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -474,7 +479,7 @@ public sealed class DeviceClient
 
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         Sign(request, identity, path, null, null);
-        return await SendBytesAsync(request, url, ct).ConfigureAwait(false);
+        return await SendBytesAsync(identity, request, url, ct).ConfigureAwait(false);
     }
 
     /// <summary>§4.5：对象键是 <c>media/{msg_id}/{idx}</c>，读接口按同一条定位。id 里出现保留字符时
@@ -521,7 +526,7 @@ public sealed class DeviceClient
         }
 
         Sign(request, identity, path, query, body);
-        var text = await SendAsync(request, url, ct).ConfigureAwait(false);
+        var text = await SendAsync(identity, request, url, ct).ConfigureAwait(false);
         return OpenSealed(text, identity.EncPrivSeed, url);
     }
 
@@ -814,7 +819,7 @@ public sealed class DeviceClient
         request.Content.Headers.ContentType = JsonMediaType;
 
         // 开放接口：这里一个 X-PB-* 头都不能加，服务端此刻还不认识这台设备
-        return OpenEnvelope(await SendAsync(request, url, ct).ConfigureAwait(false),
+        return OpenEnvelope(await SendAsync(null, request, url, ct).ConfigureAwait(false),
             pending.EncPrivSeed, url);
     }
 
@@ -839,18 +844,22 @@ public sealed class DeviceClient
     }
 
     /// <summary>Send, turn a bad status into one readable sentence, and hand back the body text.</summary>
-    private async Task<string> SendAsync(HttpRequestMessage request, string url, CancellationToken ct)
+    private async Task<string> SendAsync(DeviceIdentity? identity, HttpRequestMessage request, string url,
+        CancellationToken ct)
     {
-        using var response = await OpenAsync(request, url, ct).ConfigureAwait(false);
+        using var response = identity == null
+            ? await OpenAsync(request, url, ct).ConfigureAwait(false)
+            : await SendRoutedAsync(identity, request, url, ct).ConfigureAwait(false);
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         FailIfNeeded(response, text);
         return text;
     }
 
     /// <summary>字节接口（媒体/头像）走这条路：正文是图片，绝不能按文本读一遍再交给密封盒。</summary>
-    private async Task<MediaBytes> SendBytesAsync(HttpRequestMessage request, string url, CancellationToken ct)
+    private async Task<MediaBytes> SendBytesAsync(DeviceIdentity identity, HttpRequestMessage request,
+        string url, CancellationToken ct)
     {
-        using var response = await OpenAsync(request, url, ct).ConfigureAwait(false);
+        using var response = await SendRoutedAsync(identity, request, url, ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             // 非 2xx 的正文是 §5.1 那个几十十字节的错误体，槽位状态就写在 hint 里，值得读成文本
@@ -860,6 +869,72 @@ public sealed class DeviceClient
         return new MediaBytes(
             await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false),
             response.Content.Headers.ContentType?.MediaType);
+    }
+
+    /// <summary>
+    /// 按选路结果发送：IPv6 入口传输失败时标记不可用并立即把这一次请求回落到 EdgeOne 入口。
+    /// 只对传输异常回落，服务端明确回的 4xx/401 等 HTTP 结论绝不重发（避免掩掉鉴权/参数错误）。
+    /// </summary>
+    private async Task<HttpResponseMessage> SendRoutedAsync(DeviceIdentity identity,
+        HttpRequestMessage template, string edgeUrl, CancellationToken ct)
+    {
+        var endpoint = await Endpoints.ResolveAsync(identity, ct).ConfigureAwait(false);
+        var url = RebaseUrl(edgeUrl, endpoint.BaseUrl);
+        try
+        {
+            return await OpenClonedAsync(template, url, ct).ConfigureAwait(false);
+        }
+        catch (PushBoxTransportException) when (endpoint.IsIpv6 && !ct.IsCancellationRequested)
+        {
+            Endpoints.MarkFailed(identity.Ipv6BaseUrl);
+            var fallback = RebaseUrl(edgeUrl, identity.ServerBaseUrl);
+            return await OpenClonedAsync(template, fallback, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string RebaseUrl(string edgeUrl, string baseUrl)
+    {
+        var uri = new Uri(edgeUrl, UriKind.Absolute);
+        return NormalizeBaseUrl(baseUrl) + uri.PathAndQuery;
+    }
+
+    private async Task<HttpResponseMessage> OpenClonedAsync(HttpRequestMessage template, string url,
+        CancellationToken ct)
+    {
+        using var request = await CloneRequestAsync(template, new Uri(url), ct).ConfigureAwait(false);
+        try
+        {
+            return await _http.SendAsync(request, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TaskCanceledException e)
+        {
+            throw new PushBoxTransportException(url, $"{HumanDuration(_timeout)}内没有响应", e);
+        }
+        catch (HttpRequestException e)
+        {
+            throw new PushBoxTransportException(url, DescribeTransport(e), e);
+        }
+    }
+
+    private static async Task<HttpRequestMessage> CloneRequestAsync(HttpRequestMessage template,
+        Uri uri, CancellationToken ct)
+    {
+        var clone = new HttpRequestMessage(template.Method, uri);
+        foreach (var header in template.Headers)
+            clone.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        if (template.Content != null)
+        {
+            var bytes = await template.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+            var content = new ByteArrayContent(bytes);
+            foreach (var header in template.Content.Headers)
+                content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            clone.Content = content;
+        }
+        return clone;
     }
 
     private async Task<HttpResponseMessage> OpenAsync(HttpRequestMessage request, string url,

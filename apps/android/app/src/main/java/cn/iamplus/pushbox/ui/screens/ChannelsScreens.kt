@@ -591,7 +591,7 @@ internal fun ChannelCapacityDialog(identity: Identity, channel: PushBoxApi.Chann
         value = null
         value = withContext(Dispatchers.IO) {
             runCatching {
-                PushBoxApi(identity.baseUrl, app.http).channelCapacity(identity, channel.channelNo)
+                app.api(identity).channelCapacity(identity, channel.channelNo)
             }
         }
     }
@@ -633,7 +633,7 @@ internal fun ChannelSendersDialog(identity: Identity, channel: PushBoxApi.Channe
     var newSender by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     suspend fun reload() {
-        runCatching { PushBoxApi(identity.baseUrl, app.http).listSenders(identity, channel.channelNo) }
+        runCatching { app.api(identity).listSenders(identity, channel.channelNo) }
             .onSuccess { entries = it }
             .onFailure { onError(it.message ?: it::class.java.simpleName) }
     }
@@ -654,7 +654,7 @@ internal fun ChannelSendersDialog(identity: Identity, channel: PushBoxApi.Channe
                         scope.launch {
                             busy = true
                             runCatching {
-                                PushBoxApi(identity.baseUrl, app.http).putSender(identity,
+                                app.api(identity).putSender(identity,
                                     channel.channelNo, newSender.trim(), true)
                             }.onFailure { onError(it.message ?: it::class.java.simpleName) }
                             newSender = ""
@@ -680,7 +680,7 @@ internal fun ChannelSendersDialog(identity: Identity, channel: PushBoxApi.Channe
                                 scope.launch {
                                     busy = true
                                     runCatching {
-                                        PushBoxApi(identity.baseUrl, app.http).putSender(identity,
+                                        app.api(identity).putSender(identity,
                                             channel.channelNo, e.senderId, !e.enabled)
                                     }.onFailure { onError(it.message ?: it::class.java.simpleName) }
                                     busy = false

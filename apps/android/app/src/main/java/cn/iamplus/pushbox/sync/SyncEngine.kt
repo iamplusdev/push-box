@@ -9,6 +9,7 @@ import cn.iamplus.pushbox.net.MessageFrame
 import cn.iamplus.pushbox.net.MediaReadyFrame
 import cn.iamplus.pushbox.net.toSlotBlob
 import cn.iamplus.pushbox.net.ConfigFrame
+import cn.iamplus.pushbox.net.EndpointSelector
 import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.net.PushConnection
 import cn.iamplus.pushbox.net.ReadFrame
@@ -41,8 +42,9 @@ class SyncEngine(
     private val dao: PushBoxDao,
     private val store: IdentityStore,
     private val notifier: Notifier,
-    /** 服务器地址是可配的（§11.1 联调用局域网 IP），所以按 identity 的 baseUrl 现取。 */
-    private val apiFactory: (String) -> PushBoxApi,
+    private val endpoints: EndpointSelector? = null,
+    /** 服务器地址是可配的（§11.1 联调用局域网 IP），所以按 identity 现取。 */
+    private val apiFactory: (Identity) -> PushBoxApi,
 ) {
 
     sealed interface State {
@@ -88,10 +90,13 @@ class SyncEngine(
             val connectedAt = System.currentTimeMillis()
             val reason = connectAndAwait(identity)
             if (!scope.isActive) return
+            // IPv6 直连失败：选路器已标记不可用，这次不等退避，立刻改用 EdgeOne 重连
+            val finalReason = if (reason.startsWith("ipv6_connect_failed:")) connectAndAwait(identity) else reason
+            if (!scope.isActive) return
             // 连接活得比一个退避周期长，就不把这次断开当成故障继续指数等待
             backoff = if (System.currentTimeMillis() - connectedAt > backoff * 2) BACKOFF_MIN_MILLIS
             else minOf(backoff * 2, BACKOFF_MAX_MILLIS)
-            state.value = State.Offline(reason, backoff)
+            state.value = State.Offline(finalReason, backoff)
             delay(backoff)
         }
     }
@@ -142,7 +147,7 @@ class SyncEngine(
                     override fun onPinServerFingerprint(fp: String) {
                         scope.launch { store.saveServerPubFp(fp) }
                     }
-                }).apply { sinceSeq = identity.lastSeq }
+                }, endpoints).apply { sinceSeq = identity.lastSeq }
             live = connection
             connection.connect()
             // 心跳看护与连接同生共死：放在 connect() 之后而不是 onConnected 里，
@@ -319,7 +324,7 @@ class SyncEngine(
         dao.setMedia(frame.msgId, frame.status, frame.slotSpan, frame.media.toSlotBlob())
     }
 
-    private fun api(identity: Identity) = apiFactory(identity.baseUrl)
+    private fun api(identity: Identity) = apiFactory(identity)
 
     /**
      * §5.3 config：只有换发频道号码需要动本地数据，其余变更（密钥/治理位/白名单/设备名单/恢复码）

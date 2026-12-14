@@ -9,6 +9,7 @@ import dev.pushbox.core.crypto.FrameChannel
 import dev.pushbox.core.crypto.SignatureTargets
 import dev.pushbox.core.crypto.X25519
 import dev.pushbox.core.protocol.Json
+import java.io.IOException
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,7 +22,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
  * §5.2 设备侧 REST：请求要 Bearer + Ed25519 签名，响应是一回合密封盒（§4.3），
  * 所以"发请求"和"解响应"必须成对出现，合并成一个类就不会有哪个调用忘了 unseal。
  */
-class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) {
+class PushBoxApi(
+    private val baseUrl: String,
+    private val client: OkHttpClient,
+    private val selector: EndpointSelector? = null,
+) {
 
     /** register/join 是开放接口（只受 IP 限流），此时还没有 device_id/token，签名头一律不发。 */
     suspend fun register(encPrivate: ByteArray, signPrivate: ByteArray, name: String,
@@ -268,32 +273,31 @@ class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) 
      */
     suspend fun fetchAvatar(identity: Identity, avatarToken: String): AvatarResult {
         return try {
-            val path = "/api/v1/avatars/$avatarToken"
-            val url = baseUrl.trimEnd('/') + path
-            val nonce = SecureRandom().generateSeed(NONCE_BYTES)
-            val ts = System.currentTimeMillis()
-            val target = SignatureTargets.restAuth(identity.deviceId, "GET", path, "",
-                null, ts, nonce)
-            val request = Request.Builder().url(url)
-                .header("Authorization", "Bearer ${identity.token}")
-                .header("X-PB-Device", identity.deviceId)
-                .header("X-PB-Ts", ts.toString())
-                .header("X-PB-Nonce", B64.enc(nonce))
-                .header("X-PB-Sig", B64.enc(Ed25519.sign(identity.signPrivate, target)))
-                .get().build()
             withContext(Dispatchers.IO) {
-                client.newCall(request).execute().use { response ->
-                    when {
-                        response.isSuccessful ->
-                            response.body?.bytes()?.let { AvatarResult.Found(it) }
-                                ?: AvatarResult.Unknown
-                        response.code == 404 -> AvatarResult.None
-                        else -> AvatarResult.Unknown
-                    }
+                val path = "/api/v1/avatars/$avatarToken"
+                val endpoint = route(identity)
+                try {
+                    fetchAvatarOnce(endpoint.baseUrl, identity, path)
+                } catch (e: IOException) {
+                    if (!endpoint.isIpv6) throw e
+                    selector?.markFailed(identity.ipv6BaseUrl)
+                    fetchAvatarOnce(baseUrl, identity, path)
                 }
             }
         } catch (_: Exception) {
             AvatarResult.Unknown
+        }
+    }
+
+    private fun fetchAvatarOnce(root: String, identity: Identity, path: String): AvatarResult {
+        val request = signedGet(root, identity, path, "")
+        client.newCall(request).execute().use { response ->
+            return when {
+                response.isSuccessful ->
+                    response.body?.bytes()?.let { AvatarResult.Found(it) } ?: AvatarResult.Unknown
+                response.code == 404 -> AvatarResult.None
+                else -> AvatarResult.Unknown
+            }
         }
     }
 
@@ -331,23 +335,23 @@ class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) 
     suspend fun fetchMedia(identity: Identity, msgId: String, idx: Int, thumb: Boolean): ByteArray {
         val path = "/api/v1/media/$msgId/$idx"
         val query = if (thumb) "size=thumb" else "size=full"
-        val url = baseUrl.trimEnd('/') + path + "?" + query
-        val nonce = SecureRandom().generateSeed(NONCE_BYTES)
-        val ts = System.currentTimeMillis()
-        val target = SignatureTargets.restAuth(identity.deviceId, "GET", path, query,
-            null, ts, nonce)
-        val request = Request.Builder().url(url)
-            .header("Authorization", "Bearer ${identity.token}")
-            .header("X-PB-Device", identity.deviceId)
-            .header("X-PB-Ts", ts.toString())
-            .header("X-PB-Nonce", B64.enc(nonce))
-            .header("X-PB-Sig", B64.enc(Ed25519.sign(identity.signPrivate, target)))
-            .get().build()
         return withContext(Dispatchers.IO) {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) throw ApiError(response.code, "media ${response.code}")
-                response.body?.bytes() ?: throw ApiError(response.code, "empty media body")
+            val endpoint = route(identity)
+            try {
+                fetchMediaOnce(endpoint.baseUrl, identity, path, query)
+            } catch (e: IOException) {
+                if (!endpoint.isIpv6) throw e
+                selector?.markFailed(identity.ipv6BaseUrl)
+                fetchMediaOnce(baseUrl, identity, path, query)
             }
+        }
+    }
+
+    private fun fetchMediaOnce(root: String, identity: Identity, path: String, query: String): ByteArray {
+        val request = signedGet(root, identity, path, query)
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw ApiError(response.code, "media ${response.code}")
+            return response.body?.bytes() ?: throw ApiError(response.code, "empty media body")
         }
     }
 
@@ -362,8 +366,31 @@ class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) 
 
     private suspend fun exchange(path: String, query: String, identity: Identity?,
         unsealKey: ByteArray, bodyBytes: ByteArray, method: String): JsonNode {
+        // 选路探活是阻塞网络调用，必须在 IO 线程里做
+        return withContext(Dispatchers.IO) {
+            val endpoint = if (identity != null) route(identity) else Endpoint(baseUrl, false)
+            try {
+                executeExchange(
+                    buildExchangeRequest(endpoint.baseUrl, path, query, identity, bodyBytes, method),
+                    unsealKey)
+            } catch (e: IOException) {
+                if (!endpoint.isIpv6 || identity == null) throw e
+                selector?.markFailed(identity.ipv6BaseUrl)
+                executeExchange(
+                    buildExchangeRequest(baseUrl, path, query, identity, bodyBytes, method),
+                    unsealKey)
+            }
+        }
+    }
+
+    private fun route(identity: Identity): Endpoint =
+        selector?.resolve(identity) ?: Endpoint(baseUrl, false)
+
+    /** 每次发送都现生成 nonce/ts 并重新签名：IPv6 失败后的 EdgeOne 重试不能复用已发过的请求。 */
+    private fun buildExchangeRequest(root: String, path: String, query: String, identity: Identity?,
+        bodyBytes: ByteArray, method: String): Request {
         val url = buildString {
-            append(baseUrl.trimEnd('/'))
+            append(root.trimEnd('/'))
             append(path)
             if (query.isNotEmpty()) append('?').append(query)
         }
@@ -389,17 +416,36 @@ class PushBoxApi(private val baseUrl: String, private val client: OkHttpClient) 
         val needsBody = method == "POST" || method == "PUT" || method == "PATCH"
         val requestBody = if (needsBody) bodyBytes.toRequestBody(JSON) else null
         builder.method(method, requestBody)
-        // execute() 是同步阻塞调用，必须切到 IO 线程；否则从 Compose 主线程调过来会抛
-        // NetworkOnMainThreadException（register/createChannel 都在 rememberCoroutineScope 里跑）。
-        return withContext(Dispatchers.IO) {
-            client.newCall(builder.build()).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw ApiError(response.code, text)
-                val envelope = Wire.parse(text) ?: throw ApiError(response.code, text)
-                // 每个 /api/v1 响应都是密封盒；没有 eph_pub 说明对端不是 PushBox
-                if (!envelope.has("eph_pub")) throw ApiError(response.code, "响应不是密封盒")
-                Unseal.open(envelope, unsealKey)
-            }
+        return builder.build()
+    }
+
+    private fun signedGet(root: String, identity: Identity, path: String, query: String): Request {
+        val url = buildString {
+            append(root.trimEnd('/'))
+            append(path)
+            if (query.isNotEmpty()) append('?').append(query)
+        }
+        val nonce = SecureRandom().generateSeed(NONCE_BYTES)
+        val ts = System.currentTimeMillis()
+        val target = SignatureTargets.restAuth(identity.deviceId, "GET", path, query.ifEmpty { null },
+            null, ts, nonce)
+        return Request.Builder().url(url)
+            .header("Authorization", "Bearer ${identity.token}")
+            .header("X-PB-Device", identity.deviceId)
+            .header("X-PB-Ts", ts.toString())
+            .header("X-PB-Nonce", B64.enc(nonce))
+            .header("X-PB-Sig", B64.enc(Ed25519.sign(identity.signPrivate, target)))
+            .get().build()
+    }
+
+    private fun executeExchange(request: Request, unsealKey: ByteArray): JsonNode {
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw ApiError(response.code, text)
+            val envelope = Wire.parse(text) ?: throw ApiError(response.code, text)
+            // 每个 /api/v1 响应都是密封盒；没有 eph_pub 说明对端不是 PushBox
+            if (!envelope.has("eph_pub")) throw ApiError(response.code, "响应不是密封盒")
+            return Unseal.open(envelope, unsealKey)
         }
     }
 

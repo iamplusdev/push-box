@@ -9,7 +9,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import cn.iamplus.pushbox.App
-import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.sync.SyncEngine
 import java.util.concurrent.TimeUnit
 
@@ -23,7 +22,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result {
         val app = App.get(applicationContext)
         val identity = app.identity.load() ?: return Result.success()
-        val engine = SyncEngine(app.dao, app.identity, app.notifier) { PushBoxApi(it, app.http) }
+        val engine = SyncEngine(app.dao, app.identity, app.notifier, app.endpoints) { app.api(it) }
         return runCatching { engine.catchUpFromCursor(identity) }.fold(
             onSuccess = { Result.success() },
             onFailure = { Result.retry() })

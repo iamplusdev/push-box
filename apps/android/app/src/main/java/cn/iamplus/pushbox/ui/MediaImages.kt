@@ -153,7 +153,7 @@ object ImageCache {
         }
         val identity = app.identity.load() ?: return null
         return try {
-            val bytes = PushBoxApi(identity.baseUrl, app.http)
+            val bytes = app.api(identity)
                 .fetchMedia(identity, msgId, idx, thumb)
             val bmp = withContext(Dispatchers.IO) { decode(bytes, maxSidePx) } ?: return null
             withContext(Dispatchers.IO) {
@@ -566,7 +566,7 @@ internal suspend fun saveImageToGallery(context: Context, msgId: String, idx: In
         try {
             val app = App.current
             val identity = app.identity.load() ?: return@withContext ImageSaveResult(false)
-            val bytes = PushBoxApi(identity.baseUrl, app.http)
+            val bytes = app.api(identity)
                 .fetchMedia(identity, msgId, idx, thumb = false)
             val mime = imageMimeOf(bytes)
             val name = imageFileName(msgId, idx, mime)

@@ -81,6 +81,7 @@ public sealed class SyncEngine : IPushObserver
     private readonly DeviceClient _client;
     private readonly INotifier _notifier;
     private readonly Func<DeviceIdentity, IPushTransport> _transports;
+    private readonly EndpointSelector _endpoints;
 
     /// <summary>抽出来是因为退避节奏本身要在测试里被断言，而不是让测试真等 60 秒。</summary>
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
@@ -121,7 +122,8 @@ public sealed class SyncEngine : IPushObserver
         Func<DeviceIdentity, IPushTransport>? transports = null,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Action<MessageFrame>? onIngest = null,
-        Func<string, string, bool>? isWatched = null)
+        Func<string, string, bool>? isWatched = null,
+        EndpointSelector? endpoints = null)
     {
         _identities = identities;
         _db = db;
@@ -131,6 +133,7 @@ public sealed class SyncEngine : IPushObserver
         _delay = delay ?? Task.Delay;
         _onIngest = onIngest;
         _isWatched = isWatched;
+        _endpoints = endpoints ?? client.Endpoints;
     }
 
     /// <summary>帧已落库、但 <see cref="SyncState.Online"/> 游标原地不动时补发的一枪。
@@ -315,8 +318,20 @@ public sealed class SyncEngine : IPushObserver
     /// <summary>一条连接的生命周期：建 socket、跑握手与读循环、断开后释放 socket。</summary>
     private async Task<PushResult> ConnectAsync(DeviceIdentity identity, CancellationToken ct)
     {
+        var result = await ConnectOnceAsync(identity, ct);
+        if (result.Reason.StartsWith("ipv6_connect_failed:", StringComparison.Ordinal)
+            && !ct.IsCancellationRequested)
+        {
+            // IPv6 直连不通：选路器已标记不可用，这一次立刻用 EdgeOne 重连，不让用户白等一轮退避
+            result = await ConnectOnceAsync(identity, ct);
+        }
+        return result;
+    }
+
+    private async Task<PushResult> ConnectOnceAsync(DeviceIdentity identity, CancellationToken ct)
+    {
         var transport = _transports(identity);
-        var connection = new PushConnection(identity, transport, this)
+        var connection = new PushConnection(identity, transport, this, endpoints: _endpoints)
         {
             SinceSeq = CursorFor(identity),
         };

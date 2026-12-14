@@ -22,7 +22,8 @@ public sealed record DeviceIdentity(
     string ServerBaseUrl,
     string? PinnedServerFp,
     long LastAppliedSeq,
-    string? RecoveryCode = null)
+    string? RecoveryCode = null,
+    string? Ipv6BaseUrl = null)
 {
     /// <summary>X25519 public key used by the §4.3 agreement, base64url as the API wants it.</summary>
     public string EncPubB64 => B64Url.Encode(X25519Kex.DerivePublic(EncPrivSeed));
@@ -99,7 +100,8 @@ public sealed class IdentityStore
                 root.TryGetProperty("last_applied_seq", out var seq) && seq.ValueKind == JsonValueKind.Number
                     ? seq.GetInt64()
                     : 0L,
-                root.TryGetProperty("recovery_code", out _) ? OpenOptional(root, "recovery_code") : null);
+                root.TryGetProperty("recovery_code", out _) ? OpenOptional(root, "recovery_code") : null,
+                Text(root, "ipv6_base_url"));
         }
     }
 
@@ -121,6 +123,8 @@ public sealed class IdentityStore
             ["token"] = Seal(Encoding.UTF8.GetBytes(identity.Token)),
         };
         if (identity.PinnedServerFp != null) fields["pinned_server_fp"] = identity.PinnedServerFp;
+        // 可选直连入口：老身份文件没有这一项，空值不写，后补/清空都只动这一行
+        if (!string.IsNullOrWhiteSpace(identity.Ipv6BaseUrl)) fields["ipv6_base_url"] = identity.Ipv6BaseUrl;
         // 只有创建空间那台设备持有恢复码明文，加入者永远拿不到，所以这一项可缺
         if (identity.RecoveryCode != null) fields["recovery_code"] = Seal(Encoding.UTF8.GetBytes(identity.RecoveryCode));
 

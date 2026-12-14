@@ -97,7 +97,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
 
     /** 设备数只随设备进出空间变化，跟着页面进入拉一次就够，不必挂到每次频道动作后面。 */
     private suspend fun loadDeviceCount(identity: Identity) {
-        request { PushBoxApi(identity.baseUrl, app.http).listDevices(identity) }
+        request { app.api(identity).listDevices(identity) }
             .onSuccess {
                 _deviceCount.value = it.size
                 _deviceCountFailed.value = false
@@ -112,7 +112,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
     }
 
     private suspend fun refresh(identity: Identity) {
-        request { PushBoxApi(identity.baseUrl, app.http).channelListPage(identity) }
+        request { app.api(identity).channelListPage(identity) }
             .onSuccess { page ->
                 _channels.value = page.channels
                 // 开关只认服务端回显：本机自己记一份，早晚变成"屏幕上开着、服务端关着"
@@ -128,7 +128,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _busy.value = true
             _error.value = null
             val created = channelNameOrDefault(name.value, Build.MODEL ?: "channel")
-            request { PushBoxApi(identity.baseUrl, app.http).createChannel(identity, created) }
+            request { app.api(identity).createChannel(identity, created) }
                 .onSuccess {
                     _issued.value = it
                     app.saveChannelSecret(it.channelNo, it.secret)
@@ -157,7 +157,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _error.value = null
             _joinDone.value = false
             _leaveDone.value = false
-            request { PushBoxApi(identity.baseUrl, app.http).joinChannel(identity, no, plain) }
+            request { app.api(identity).joinChannel(identity, no, plain) }
                 .onSuccess {
                     app.saveChannelSecret(no, plain)
                     joinNo.value = ""
@@ -182,7 +182,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _joinDone.value = false
             _leaveDone.value = false
             request {
-                PushBoxApi(identity.baseUrl, app.http).joinChannel(identity, channelNo, plain)
+                app.api(identity).joinChannel(identity, channelNo, plain)
             }.onSuccess {
                 app.saveChannelSecret(channelNo, plain)
                 _joinDone.value = true
@@ -201,7 +201,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _error.value = null
             _joinDone.value = false
             _leaveDone.value = false
-            request { PushBoxApi(identity.baseUrl, app.http).leaveChannel(identity, channelNo) }
+            request { app.api(identity).leaveChannel(identity, channelNo) }
                 .onSuccess {
                     _leaveDone.value = true
                     _busy.value = false
@@ -218,7 +218,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).rotateSecret(identity, channelNo) }
+            request { app.api(identity).rotateSecret(identity, channelNo) }
                 .onSuccess {
                     _issued.value = it
                     app.saveChannelSecret(it.channelNo, it.secret)
@@ -232,7 +232,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).archiveChannel(identity, channelNo) }
+            request { app.api(identity).archiveChannel(identity, channelNo) }
                 .onFailure { _error.value = messageOf(it) }
             _busy.value = false
             refresh(identity)
@@ -245,7 +245,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
             _busy.value = true
             _error.value = null
             request {
-                PushBoxApi(identity.baseUrl, app.http).renameChannel(identity, channelNo, text)
+                app.api(identity).renameChannel(identity, channelNo, text)
             }.onFailure { _error.value = messageOf(it) }
             _busy.value = false
             refresh(identity)
@@ -256,7 +256,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).clearChannel(identity, channelNo) }
+            request { app.api(identity).clearChannel(identity, channelNo) }
                 .onFailure { _error.value = messageOf(it) }
             _busy.value = false
         }
@@ -266,7 +266,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).resetChannelNo(identity, channelNo) }
+            request { app.api(identity).resetChannelNo(identity, channelNo) }
                 .onSuccess { newNo ->
                     // 服务端换了对外号码：明文密钥没变，但接入地址要按新号重抄一份
                     _issued.value = PushBoxApi.Channel(newNo, "", "")
@@ -286,7 +286,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).setSubscriptionMode(identity, want) }
+            request { app.api(identity).setSubscriptionMode(identity, want) }
                 .onSuccess { subscribedOnly.value = it }
                 .onFailure { _error.value = messageOf(it) }
             _busy.value = false
@@ -297,7 +297,7 @@ internal class ChannelsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _busy.value = true
             _error.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).updateChannel(identity, channelNo, patch) }
+            request { app.api(identity).updateChannel(identity, channelNo, patch) }
                 .onFailure { _error.value = messageOf(it) }
             _busy.value = false
             refresh(identity)

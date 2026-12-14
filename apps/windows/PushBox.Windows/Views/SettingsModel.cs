@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Threading;
@@ -139,6 +140,10 @@ public sealed class SettingsModel
     public const string RecoveryOnceHint =
         "旧恢复码即刻失效，已经用它登录的设备不受影响；新码只显示这一次。";
 
+    public const string Ipv6Hint =
+        "这台电脑有可用 IPv6 且直连地址探活成功时优先直连，否则自动回落到 EdgeOne 入口。"
+        + "地址可随时补填或清空，保存后立即生效。";
+
     /// <summary>Android 的 channel_reset_no_desc：换号之后第三方必须改地址，这一句必须在点之前读到。</summary>
     public const string ResetNoDetail =
         "旧的对外号码即刻作废，第三方必须改用新号码投递（往旧号发会收到 401/404）；"
@@ -159,6 +164,59 @@ public sealed class SettingsModel
     public DeviceIdentity Identity() => _identities.Load();
 
     public string BaseUrl => Identity().ServerBaseUrl;
+
+    /// <summary>没存过 IPv6 地址或身份文件暂时读不到时都回空串：设置页应能打开，而不是被一个可选配置卡死。</summary>
+    public string Ipv6BaseUrl
+    {
+        get
+        {
+            try
+            {
+                return Identity().Ipv6BaseUrl ?? string.Empty;
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return string.Empty;
+            }
+        }
+    }
+
+    /// <summary>空白表示清空；非空按站点根地址归一化，并与 EdgeOne 地址区分开，避免两个入口指向同一处。</summary>
+    public static string? NormalizeIpv6Url(string? raw, string edgeBaseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var normalized = DeviceClient.NormalizeBaseUrl(raw);
+        string edge;
+        try
+        {
+            edge = DeviceClient.NormalizeBaseUrl(edgeBaseUrl);
+        }
+        catch (ArgumentException)
+        {
+            edge = (edgeBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+        }
+        if (string.Equals(normalized, edge, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("IPv6 直连地址不能和 EdgeOne 地址相同");
+        return normalized;
+    }
+
+    public Outcome<string> SaveIpv6BaseUrl(string? raw)
+    {
+        try
+        {
+            var identity = Identity();
+            var normalized = NormalizeIpv6Url(raw, identity.ServerBaseUrl);
+            _identities.Save(identity with { Ipv6BaseUrl = normalized });
+            _client.Endpoints.Invalidate();
+            return Outcome<string>.Good(normalized == null
+                ? "已清空 IPv6 直连地址，将只使用 EdgeOne 入口"
+                : "已保存 IPv6 直连地址，将自动探测并优先使用");
+        }
+        catch (Exception e)
+        {
+            return Outcome<string>.Bad(e);
+        }
+    }
 
     /// <summary>Android 的 channel_g_* 三项标签对应的文案；未知值原样回显，不替服务端编一个。</summary>
     public static string LevelName(string level) => level switch

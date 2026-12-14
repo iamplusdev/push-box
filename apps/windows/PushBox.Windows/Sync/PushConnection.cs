@@ -56,6 +56,7 @@ public sealed class PushConnection
     private readonly IPushTransport _transport;
     private readonly IPushObserver _observer;
     private readonly TimeSpan? _deadAfterOverride;
+    private readonly EndpointSelector? _endpoints;
 
     private byte[] _helloNonce = Array.Empty<byte>();
     private FrameChannel? _channel;
@@ -69,12 +70,13 @@ public sealed class PushConnection
     private readonly SemaphoreSlim _sendGate = new(1, 1);
 
     public PushConnection(DeviceIdentity identity, IPushTransport transport, IPushObserver observer,
-        TimeSpan? deadAfter = null)
+        TimeSpan? deadAfter = null, EndpointSelector? endpoints = null)
     {
         _identity = identity;
         _transport = transport;
         _observer = observer;
         _deadAfterOverride = deadAfter;
+        _endpoints = endpoints;
         SinceSeq = identity.LastAppliedSeq;
     }
 
@@ -111,10 +113,23 @@ public sealed class PushConnection
     private async Task<string> ConnectAndReadAsync(CancellationToken ct)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var endpoint = new ServerEndpoint(_identity.ServerBaseUrl, false);
+        if (_endpoints != null)
+        {
+            try
+            {
+                endpoint = await _endpoints.ResolveAsync(_identity, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return "cancelled";
+            }
+        }
+
         Uri url;
         try
         {
-            url = new Uri(WsUrl(_identity.ServerBaseUrl, SinceSeq));
+            url = new Uri(WsUrl(endpoint.BaseUrl, SinceSeq));
         }
         catch (UriFormatException e)
         {
@@ -131,6 +146,11 @@ public sealed class PushConnection
         }
         catch (Exception e) when (e is WebSocketException or HttpRequestException)
         {
+            if (endpoint.IsIpv6)
+            {
+                _endpoints?.MarkFailed(_identity.Ipv6BaseUrl);
+                return "ipv6_connect_failed:" + Describe(e);
+            }
             return "connect_failed:" + Describe(e);
         }
 
@@ -147,6 +167,11 @@ public sealed class PushConnection
             lifetime.Cancel();
         }
         await Task.WhenAll(watchdog, heartbeat);
+        if (endpoint.IsIpv6 && !ct.IsCancellationRequested
+            && reason is "socket_error" or "heartbeat_timeout" or "server_closed")
+        {
+            _endpoints?.MarkFailed(_identity.Ipv6BaseUrl);
+        }
         return reason;
     }
 

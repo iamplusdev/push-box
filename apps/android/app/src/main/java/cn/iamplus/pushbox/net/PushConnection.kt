@@ -24,6 +24,7 @@ class PushConnection(
     private val baseUrl: String,
     private val identity: Identity,
     private val listener: Listener,
+    private val endpoints: EndpointSelector? = null,
 ) {
 
     interface Listener {
@@ -56,6 +57,7 @@ class PushConnection(
     private var channel: FrameChannel? = null
     private var helloNonce: ByteArray = ByteArray(0)
     private var heartbeatSec = DEFAULT_HEARTBEAT_SEC
+    private var usingIpv6 = false
 
     /** 会话游标即 §5.3 的 since_seq，断线重连时用它补拉（验收②）。 */
     @Volatile
@@ -74,8 +76,11 @@ class PushConnection(
     fun millisSinceInbound(): Long = System.currentTimeMillis() - lastInboundMillis
 
     fun connect() {
+        val endpoint = endpoints?.resolveNow(baseUrl, identity.ipv6BaseUrl)
+            ?: Endpoint(baseUrl, false)
+        usingIpv6 = endpoint.isIpv6
         val url = buildString {
-            append(wsScheme(baseUrl.trimEnd('/')))
+            append(wsScheme(endpoint.baseUrl.trimEnd('/')))
             append("/ws?since_seq=").append(sinceSeq)
         }
         channel = null
@@ -90,13 +95,24 @@ class PushConnection(
                 override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    markIpv6FailedIfNeeded()
                     listener.onDisconnected(reason.ifEmpty { "closing $code" })
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    listener.onDisconnected(t.message ?: "network")
+                    val detail = t.message ?: "network"
+                    if (usingIpv6) {
+                        markIpv6FailedIfNeeded()
+                        listener.onDisconnected("ipv6_connect_failed:$detail")
+                    } else {
+                        listener.onDisconnected(detail)
+                    }
                 }
             })
+    }
+
+    private fun markIpv6FailedIfNeeded() {
+        if (usingIpv6) endpoints?.markFailed(identity.ipv6BaseUrl)
     }
 
     fun disconnect() {
@@ -119,6 +135,7 @@ class PushConnection(
         val dying = socket
         socket = null
         channel = null
+        markIpv6FailedIfNeeded()
         dying?.cancel()
         listener.onDisconnected("stale_connection")
     }

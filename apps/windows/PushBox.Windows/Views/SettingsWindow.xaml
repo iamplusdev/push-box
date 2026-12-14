@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PushBox.Windows.Controls"
+        xmlns:views="clr-namespace:PushBox.Windows.Views"
         Title="PushBox 设置" Width="900" Height="640" MinWidth="680" MinHeight="460"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource Bg.Page}"
@@ -458,7 +459,36 @@
 
             <ScrollViewer x:Name="DevicesPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal">
+                    <Border Padding="14" CornerRadius="8"
+                            BorderBrush="{DynamicResource Divider}" BorderThickness="1"
+                            Background="{DynamicResource Bg.Page}">
+                        <StackPanel>
+                            <TextBlock Text="服务器入口" Style="{DynamicResource Text.H3}"
+                                       Foreground="{DynamicResource Fg.Primary}" />
+                            <TextBlock Style="{DynamicResource Text.Label}" Margin="0,8,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource Fg.Secondary}">
+                                <Run Text="EdgeOne 入口：" />
+                                <Run x:Name="EdgeBaseText" FontFamily="{DynamicResource Font.Code}" />
+                            </TextBlock>
+                            <TextBlock Text="IPv6 直连地址（可选，填 AAAA 子域名，例如 https://v6.example.com）"
+                                       Style="{DynamicResource Text.Label}" Margin="0,10,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource Fg.Secondary}" />
+                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                <TextBox x:Name="Ipv6BaseUrlBox" Width="360"
+                                         ToolTip="留空或点清空即只使用 EdgeOne 入口" />
+                                <Button Content="保存" Margin="8,0,0,0" Click="OnSaveIpv6"
+                                        Style="{DynamicResource Button.Secondary}" />
+                                <Button Content="清空" Margin="8,0,0,0" Click="OnClearIpv6"
+                                        Style="{DynamicResource Button.Secondary}" />
+                            </StackPanel>
+                            <TextBlock Style="{DynamicResource Text.Small}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource Fg.Secondary}" Text="{x:Static views:SettingsModel.Ipv6Hint}" />
+                            <TextBlock x:Name="Ipv6Hint" Style="{DynamicResource Text.Label}" Margin="0,6,0,0"
+                                       TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,22,0,0">
                         <TextBlock Text="设备" Style="{DynamicResource Text.H3}" VerticalAlignment="Center"
                                    Foreground="{DynamicResource Fg.Primary}" />
                         <Button Content="刷新" Margin="12,0,0,0" Click="OnReloadDevices"

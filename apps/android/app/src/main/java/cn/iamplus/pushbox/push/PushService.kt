@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -13,7 +14,6 @@ import android.os.IBinder
 import androidx.core.app.ServiceCompat
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.data.Identity
-import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.sync.SyncEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,8 +42,8 @@ class PushService : Service() {
             0
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, app.notifier.serviceNotification(false), type)
-        engine = SyncEngine(app.dao, app.identity, app.notifier) { base ->
-            PushBoxApi(base, app.http)
+        engine = SyncEngine(app.dao, app.identity, app.notifier, app.endpoints) { identity ->
+            app.api(identity)
         }
         // 把连接状态镜像到 App 单例，UI 顶栏才能显示真实的"已连接/连接中/未连接"
         val live = engine!!
@@ -100,16 +100,26 @@ class PushService : Service() {
     private fun registerNetworkListener() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val listener = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                val live = identity ?: return
-                scope.launch { engine?.retryNow(live) }
+            override fun onAvailable(network: Network) = onNetworkChanged()
+            override fun onLost(network: Network) {
+                App.get(applicationContext).endpoints.invalidate()
             }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) =
+                onNetworkChanged()
         }
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
         manager.registerNetworkCallback(request, listener)
         callback = listener
+    }
+
+    /** 网络或地址变化（新增/丢失 IPv6）：清掉选路缓存，断线时立刻重试而不是等退避计时器。 */
+    private fun onNetworkChanged() {
+        App.get(applicationContext).endpoints.invalidate()
+        val live = identity ?: return
+        scope.launch { engine?.retryNow(live) }
     }
 
     companion object {

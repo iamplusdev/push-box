@@ -114,7 +114,7 @@ object AvatarCache {
         if (markedAbsent(token)) return hit
         val app = App.current
         val identity = app.identity.load() ?: return hit
-        return when (val result = PushBoxApi(identity.baseUrl, app.http).fetchAvatar(identity, token)) {
+        return when (val result = app.api(identity).fetchAvatar(identity, token)) {
             is AvatarResult.Found -> {
                 runCatching {
                     avatarFile(context, token).writeBytes(result.bytes)

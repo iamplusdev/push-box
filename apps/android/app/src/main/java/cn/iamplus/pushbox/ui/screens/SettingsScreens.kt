@@ -374,16 +374,22 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
     // 只有"这一次刚轮换成功"才自动摊开新码；重进本页拿到存储里那份时保持打码
     var expectReveal by remember { mutableStateOf(false) }
     var revokeTarget by remember { mutableStateOf<PushBoxApi.DeviceInfo?>(null) }
+    var ipv6Input by remember { mutableStateOf("") }
     val devices by vm.devices.collectAsState()
     val devicesError by vm.devicesError.collectAsState()
     val busyDevice by vm.devicesBusy.collectAsState()
     val rotating by vm.rotating.collectAsState()
     val rotationError by vm.rotationError.collectAsState()
     val recoveryCode by vm.recoveryCode.collectAsState()
+    val ipv6BaseUrl by vm.ipv6BaseUrl.collectAsState()
+    val ipv6Hint by vm.ipv6Hint.collectAsState()
+    val ipv6Error by vm.ipv6Error.collectAsState()
     LaunchedEffect(Unit) {
         vm.reloadDevices(identity)
         vm.loadRecoveryCode()
+        vm.loadIpv6BaseUrl()
     }
+    LaunchedEffect(ipv6BaseUrl) { ipv6Input = ipv6BaseUrl }
     // 轮换成功后旧码已作废，直接摊开新码——这时候还让用户点一次"显示"没有意义
     LaunchedEffect(expectReveal, rotating, recoveryCode) {
         if (expectReveal && !rotating && recoveryCode != identity.recoveryCode && recoveryCode != null) {
@@ -400,6 +406,34 @@ internal fun SettingsConnectPage(identity: Identity, vm: SettingsViewModel, modi
     SettingsPageColumn(modifier) {
         SettingsSection(stringResource(R.string.section_server)) {
             InfoRow(stringResource(R.string.current_server), identity.baseUrl.ifBlank { "-" })
+            Text(stringResource(R.string.ipv6_direct_label),
+                style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = ipv6Input,
+                onValueChange = { ipv6Input = it },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text(stringResource(R.string.ipv6_direct_placeholder)) },
+            )
+            Text(stringResource(R.string.ipv6_direct_desc),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { vm.saveIpv6BaseUrl(ipv6Input) }) {
+                    Text(stringResource(R.string.ipv6_direct_save))
+                }
+                TextButton(onClick = { vm.saveIpv6BaseUrl("") }) {
+                    Text(stringResource(R.string.ipv6_direct_clear))
+                }
+            }
+            ipv6Error?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            ipv6Hint?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary)
+            }
             TextButton(enabled = !showConfirm, onClick = { showConfirm = true }) {
                 Text(stringResource(R.string.change_server))
             }

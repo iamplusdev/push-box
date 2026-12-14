@@ -34,6 +34,31 @@ internal fun updateCheckKind(latest: UpdateApi.Latest, currentVersion: String): 
 internal fun downloadPercent(done: Long, total: Long): Int =
     if (total > 0) ((done * 100) / total).toInt() else 0
 
+internal enum class Ipv6UrlProblem { INVALID, SAME_AS_EDGE }
+
+internal data class Ipv6UrlResult(val url: String?, val problem: Ipv6UrlProblem? = null)
+
+/** 空白=清空（url 为 null）；非空必须是站点根地址，且不能与 EdgeOne 入口相同。 */
+internal fun normalizeIpv6BaseUrl(raw: String?, edgeBaseUrl: String): Ipv6UrlResult {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return Ipv6UrlResult(null)
+    if (trimmed.any { it.isWhitespace() }) return Ipv6UrlResult(null, Ipv6UrlProblem.INVALID)
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull()
+        ?: return Ipv6UrlResult(null, Ipv6UrlProblem.INVALID)
+    val scheme = uri.scheme?.lowercase()
+    if (scheme != "http" && scheme != "https") return Ipv6UrlResult(null, Ipv6UrlProblem.INVALID)
+    if (uri.host.isNullOrBlank()) return Ipv6UrlResult(null, Ipv6UrlProblem.INVALID)
+    if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty() || !uri.rawUserInfo.isNullOrEmpty()) {
+        return Ipv6UrlResult(null, Ipv6UrlProblem.INVALID)
+    }
+    val normalized = trimmed.trimEnd('/')
+    val edge = edgeBaseUrl.trim().trimEnd('/')
+    if (normalized.equals(edge, ignoreCase = true)) {
+        return Ipv6UrlResult(null, Ipv6UrlProblem.SAME_AS_EDGE)
+    }
+    return Ipv6UrlResult(normalized)
+}
+
 /**
  * 设置页的 ViewModel：设备列表、恢复码轮换、本地数据清理、通知渠道行与更新检查/下载。
  * 系统面板（安装器、电池优化、通知设置）与权限判定留在 UI——它们要 Activity 与系统回执，
@@ -51,6 +76,12 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
     // 恢复码从存储重新读：页面拿到的 identity 是进页面那一刻的快照，轮换后它已经过期
     private val _recoveryCode = MutableStateFlow<String?>(null)
     val recoveryCode = _recoveryCode.asStateFlow()
+    private val _ipv6BaseUrl = MutableStateFlow("")
+    val ipv6BaseUrl = _ipv6BaseUrl.asStateFlow()
+    private val _ipv6Hint = MutableStateFlow<String?>(null)
+    val ipv6Hint = _ipv6Hint.asStateFlow()
+    private val _ipv6Error = MutableStateFlow<String?>(null)
+    val ipv6Error = _ipv6Error.asStateFlow()
     private val _rotating = MutableStateFlow(false)
     val rotating = _rotating.asStateFlow()
     private val _rotationError = MutableStateFlow<String?>(null)
@@ -126,11 +157,37 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch { _recoveryCode.value = app.identity.load()?.recoveryCode }
     }
 
+    fun loadIpv6BaseUrl() {
+        viewModelScope.launch {
+            _ipv6BaseUrl.value = app.identity.load()?.ipv6BaseUrl.orEmpty()
+        }
+    }
+
+    fun saveIpv6BaseUrl(raw: String?) {
+        viewModelScope.launch {
+            val identity = app.identity.load() ?: return@launch
+            val checked = normalizeIpv6BaseUrl(raw, identity.baseUrl)
+            if (checked.problem != null) {
+                _ipv6Hint.value = null
+                _ipv6Error.value = app.getString(
+                    if (checked.problem == Ipv6UrlProblem.SAME_AS_EDGE) R.string.ipv6_direct_same_as_edge
+                    else R.string.ipv6_direct_invalid)
+                return@launch
+            }
+            app.identity.saveIpv6BaseUrl(checked.url)
+            app.endpoints.invalidate()
+            _ipv6BaseUrl.value = checked.url.orEmpty()
+            _ipv6Error.value = null
+            _ipv6Hint.value = app.getString(
+                if (checked.url == null) R.string.ipv6_direct_cleared else R.string.ipv6_direct_saved)
+        }
+    }
+
     fun reloadDevices(identity: Identity) {
         viewModelScope.launch {
             _devices.value = null
             _devicesError.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).listDevices(identity) }
+            request { app.api(identity).listDevices(identity) }
                 .onSuccess { _devices.value = it }
                 .onFailure { _devicesError.value = messageOf(it) }
         }
@@ -140,7 +197,7 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _devicesBusy.value = true
             _devicesError.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).revokeDevice(identity, deviceId) }
+            request { app.api(identity).revokeDevice(identity, deviceId) }
                 .onFailure { _devicesError.value = messageOf(it) }
             _devicesBusy.value = false
             reloadDevices(identity)
@@ -151,7 +208,7 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _rotating.value = true
             _rotationError.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).rotateRecoveryCode(identity) }
+            request { app.api(identity).rotateRecoveryCode(identity) }
                 .onSuccess {
                     app.identity.saveRecoveryCode(it)
                     _recoveryCode.value = it
@@ -165,7 +222,7 @@ internal class SettingsViewModel(private val app: App) : ViewModel() {
         viewModelScope.launch {
             _notifyRows.value = null
             _notifyError.value = null
-            request { PushBoxApi(identity.baseUrl, app.http).channelListPage(identity).channels }
+            request { app.api(identity).channelListPage(identity).channels }
                 .onSuccess { list ->
                     val notifier = Notifier(app)
                     // 顺手对齐系统渠道名：用户从这一行点进系统设置时看到的应该是频道名而不是号码

@@ -100,6 +100,8 @@ public partial class SettingsWindow : Window
         UpdateProxyBox.ItemsSource = SettingsModel.ProxyLabels;
         LogPathText.Text = AppLog.DirectoryFor();
         ApplyToControls();
+        EdgeBaseText.Text = _model.BaseUrl;
+        Ipv6BaseUrlBox.Text = _model.Ipv6BaseUrl;
         AboutVersion.Text = "版本 " + UpdateClient.CurrentVersion();
         // 一开扇就去服务端取一次，而不是等人再点一下"刷新"：这一页的全部价值都在"看得见现在的治理位"，
         // 打开时先给一片空白就等于把验收交给人手。取不到也把话说在这一格里。
@@ -135,6 +137,9 @@ public partial class SettingsWindow : Window
     public int ProbeThemeIndex => ThemeBox.SelectedIndex;
     public string ProbeLogPath => LogPathText.Text;
     public IReadOnlyList<string> ProbeLevelsNow => GovLevel.Items.Cast<string>().ToList();
+    public string ProbeEdgeBaseUrl => EdgeBaseText.Text;
+    public string ProbeIpv6Input => Ipv6BaseUrlBox.Text;
+    public string ProbeIpv6Hint => Ipv6Hint.Text;
 
     /// <summary>
     /// 频道那一格的提示按含义取色：失败红、提醒橙、做成绿。原来一律红，连"已退出频道"
@@ -269,6 +274,28 @@ public partial class SettingsWindow : Window
     });
 
     private void OnReloadDevices(object sender, RoutedEventArgs e) => _ = Run(RefreshDevicesAsync);
+
+    private void OnSaveIpv6(object sender, RoutedEventArgs e) => ApplyIpv6(Ipv6BaseUrlBox.Text);
+
+    private void OnClearIpv6(object sender, RoutedEventArgs e) => ApplyIpv6(string.Empty);
+
+    private void ApplyIpv6(string raw)
+    {
+        var saved = _model.SaveIpv6BaseUrl(raw);
+        if (!saved.Ok)
+        {
+            Ipv6Hint.Text = saved.Error;
+            Ipv6Hint.SetResourceReference(TextBlock.ForegroundProperty, "Level.Error");
+            Ipv6Hint.Visibility = Visibility.Visible;
+            return;
+        }
+
+        Ipv6BaseUrlBox.Text = _model.Ipv6BaseUrl;
+        Ipv6Hint.Text = saved.Value!;
+        Ipv6Hint.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+        Ipv6Hint.Visibility = Visibility.Visible;
+        DeviceClear();
+    }
 
     // ---- 频道 ----------------------------------------------------------------------------------------
 
