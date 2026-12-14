@@ -104,10 +104,9 @@ public sealed class ToastXmlTest
         Assert.Equal(new[] { ToastProtocol.OpenUri("83271504", "grafana"),
             ToastProtocol.ReadUri("83271504", "grafana") }, actions.Select(a => (string?)a.Attribute("arguments")));
         Assert.All(actions, a => Assert.Equal("protocol", (string?)a.Attribute("activationType")));
-        // 第三颗按钮会开始挤掉正文，所以设计里只有两颗：第一颗留在正文旁边（不写 placement），
-        // 第二颗用 schema 唯一允许的 contextMenu 收进右键菜单
-        Assert.Equal(new[] { null, ToastXml.ContextMenuPlacement },
-            actions.Select(a => (string?)a.Attribute("placement")));
+        // 两颗按钮都直接显示在通知上；写 placement="contextMenu" 会把"全部已读"藏进右键菜单，
+        // 用户看到的就是"一键已读没了"
+        Assert.All(actions, a => Assert.Null(a.Attribute("placement")));
     }
 
     [Fact]
