@@ -70,8 +70,8 @@ android {
         // 且 NotificationChannel 全可用"是错的）；留 24 只会在 Android 7/7.1 上首帧即崩。
         minSdk = 26
         targetSdk = 36
-        versionCode = 10112
-        versionName = "1.1.12"
+        versionCode = 10113
+        versionName = "1.1.13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
