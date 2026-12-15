@@ -28,6 +28,13 @@ public sealed record ConversationRow(
     public string DisplayName => string.IsNullOrWhiteSpace(CustomName) ? Name : CustomName!;
 }
 
+/// <summary>设备单聊在消息列表里的本地会话行：只存入口与最后一条预览，消息历史仍由服务端保存。</summary>
+public sealed record DeviceConversationRow(
+    string PeerId, string Name, string Platform, long LastMsgAt, string LastPreview)
+{
+    public string DisplayName => string.IsNullOrWhiteSpace(Name) ? PeerId : Name;
+}
+
 /// <summary>
 /// 一条会话里<b>只有本机知道</b>的那几列。乐观删除要能把它原样放回去（§9.3 的回滚兜底）：
 /// last_seq / last_msg_at / last_summary_cached / 未读数全是从 messages 现算的，消息一回来它们自己就回来了；
@@ -111,6 +118,15 @@ public sealed class DeviceStore : IDisposable
           channel_no       TEXT PRIMARY KEY,
           last_applied_seq INTEGER NOT NULL DEFAULT 0,
           last_sync_at     INTEGER NOT NULL DEFAULT 0
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS device_conversations(
+          peer_id      TEXT PRIMARY KEY,
+          name         TEXT NOT NULL,
+          platform     TEXT NOT NULL DEFAULT '',
+          last_msg_at  INTEGER NOT NULL DEFAULT 0,
+          last_preview TEXT NOT NULL DEFAULT ''
         );
         """,
     };
@@ -785,6 +801,103 @@ public sealed class DeviceStore : IDisposable
             reader.IsDBNull(10) ? null : reader.GetString(10),
             (int)reader.GetInt64(11),
             reader.IsDBNull(12) ? null : reader.GetString(12));
+
+    public IReadOnlyList<DeviceConversationRow> DeviceConversations()
+    {
+        lock (_gate)
+        {
+            using var cmd = Command(_db, null,
+                "SELECT peer_id, name, platform, last_msg_at, last_preview" +
+                " FROM device_conversations ORDER BY last_msg_at DESC;");
+            using var reader = cmd.ExecuteReader();
+            var rows = new List<DeviceConversationRow>();
+            while (reader.Read()) rows.Add(ReadDeviceConversation(reader));
+            return rows;
+        }
+    }
+
+    public DeviceConversationRow? FindDeviceConversation(string peerId)
+    {
+        lock (_gate)
+        {
+            using var cmd = Command(_db, null,
+                "SELECT peer_id, name, platform, last_msg_at, last_preview" +
+                " FROM device_conversations WHERE peer_id = :peer_id;");
+            cmd.Parameters.AddWithValue(":peer_id", peerId);
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadDeviceConversation(reader) : null;
+        }
+    }
+
+    public void EnsureDeviceConversation(string peerId, string name, string platform)
+    {
+        if (string.IsNullOrWhiteSpace(peerId)) return;
+        RunTransaction(tx =>
+        {
+            using var cmd = Command(_db, tx,
+                """
+                INSERT INTO device_conversations (peer_id, name, platform, last_msg_at, last_preview)
+                VALUES (:peer_id, :name, :platform, 0, '')
+                ON CONFLICT(peer_id) DO UPDATE SET
+                  name = excluded.name,
+                  platform = excluded.platform;
+                """);
+            cmd.Parameters.AddWithValue(":peer_id", peerId);
+            cmd.Parameters.AddWithValue(":name", string.IsNullOrWhiteSpace(name) ? peerId : name);
+            cmd.Parameters.AddWithValue(":platform", platform ?? "");
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public void UpdateDeviceConversationProfile(string peerId, string name, string platform)
+    {
+        if (string.IsNullOrWhiteSpace(peerId)) return;
+        RunTransaction(tx =>
+        {
+            using var cmd = Command(_db, tx,
+                "UPDATE device_conversations SET name = :name, platform = :platform" +
+                " WHERE peer_id = :peer_id;");
+            cmd.Parameters.AddWithValue(":peer_id", peerId);
+            cmd.Parameters.AddWithValue(":name", string.IsNullOrWhiteSpace(name) ? peerId : name);
+            cmd.Parameters.AddWithValue(":platform", platform ?? "");
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public void TouchDeviceConversation(string peerId, string preview, long at)
+    {
+        if (string.IsNullOrWhiteSpace(peerId)) return;
+        RunTransaction(tx =>
+        {
+            using var cmd = Command(_db, tx,
+                """
+                UPDATE device_conversations SET
+                  last_preview = CASE WHEN :at >= last_msg_at THEN :preview ELSE last_preview END,
+                  last_msg_at = MAX(last_msg_at, :at)
+                WHERE peer_id = :peer_id;
+                """);
+            cmd.Parameters.AddWithValue(":peer_id", peerId);
+            cmd.Parameters.AddWithValue(":preview", preview ?? "");
+            cmd.Parameters.AddWithValue(":at", at);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    public void DeleteDeviceConversation(string peerId)
+    {
+        if (string.IsNullOrWhiteSpace(peerId)) return;
+        RunTransaction(tx =>
+        {
+            using var cmd = Command(_db, tx,
+                "DELETE FROM device_conversations WHERE peer_id = :peer_id;");
+            cmd.Parameters.AddWithValue(":peer_id", peerId);
+            cmd.ExecuteNonQuery();
+        });
+    }
+
+    private static DeviceConversationRow ReadDeviceConversation(SqliteDataReader reader) =>
+        new(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+            reader.GetInt64(3), reader.GetString(4));
 
     /// <summary>
     /// 向上翻页：取 seq &lt;= fromSeq 的最新 limit 条，返回时已按 seq 正序（屏从上往下读、

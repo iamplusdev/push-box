@@ -43,7 +43,6 @@ public partial class App : Application
     private ConversationTally? _tally;
     private ToastNotifier? _notifier;
     private PeerTransferService? _peer;
-    private DeviceChatWindow? _chat;
 
     /// <summary>交给引擎的"前台看着哪条"探针。这里存窗口对象本身，是因为谓词在同步线程上被调用，
     /// 而 <c>Application.MainWindow</c> 是 DispatcherObject 的属性——同步线程上一读就抛
@@ -311,7 +310,7 @@ public partial class App : Application
         if (!_engineChatWired)
         {
             _engineChatWired = true;
-            engine.DeviceMessageReceived += frame => _chat?.HandleMessage(frame);
+            engine.DeviceMessageReceived += OnDeviceMessageReceived;
         }
         // 直传监听归应用：关掉聊天窗发送也不中断，也因此只在这里起一次
         var peer = _peer ??= new PeerTransferService(_client, identities);
@@ -321,7 +320,8 @@ public partial class App : Application
             new DeleteReporter(db, identities, _client, media),
             media, engine, GeometryOf(_settings), _client,
             // 应用内打开会话 = 看过了：库里的红点由模型清，通知中心那一组由这里收
-            (channelNo, senderId) => notifier.Forget(ToastPlan.GroupOf(channelNo, senderId)));
+            (channelNo, senderId) => notifier.Forget(ToastPlan.GroupOf(channelNo, senderId)),
+            peer);
         window.GeometryChanged += geometry => Update(_settings with
         {
             WindowLeft = geometry.Left,
@@ -385,30 +385,69 @@ public partial class App : Application
         }
     }
 
-    /// <summary>设置页设备行点"聊天"：同一时间只留一扇，换设备就换内容。</summary>
+    /// <summary>设置页设备行点"发消息"：在主窗口右侧消息区打开这条设备会话。</summary>
     private void OpenDeviceChat(DeviceRow row)
     {
-        var peer = _peer;
-        if (peer is null) return;
-        if (_chat is { } open)
+        var store = _db ??= DeviceStore.OpenDefault();
+        store.EnsureDeviceConversation(row.DeviceId, row.Name, row.Platform);
+        if (MainWindow is not MainWindow view)
         {
-            if (open.PeerId == row.DeviceId)
-            {
-                open.Activate();
-                return;
-            }
-
-            open.Close();
+            OpenMainWindow(show: false);
+            if (MainWindow is not MainWindow created) return;
+            view = created;
         }
 
-        var identities = _identities ??= new IdentityStore();
-        var window = new DeviceChatWindow(_client, identities, peer, row, VisibleMainWindow);
-        _chat = window;
-        window.Closed += (_, _) =>
+        _settingsWindow?.Close();
+        view.ShowFromTray();
+        view.OpenConversation(ConversationItem.DeviceChannelNo, row.DeviceId);
+    }
+
+    private void OnDeviceMessageReceived(DeviceMessageFrame frame)
+    {
+        var db = _db;
+        var identities = _identities;
+        if (db is not null && identities is not null && identities.Exists())
         {
-            if (ReferenceEquals(_chat, window)) _chat = null;
-        };
-        window.Show();
+            try
+            {
+                var own = identities.Load().DeviceId;
+                var peer = frame.FromDevice == own ? frame.ToDevice : frame.FromDevice;
+                if (!string.IsNullOrWhiteSpace(peer) && !string.Equals(peer, own, StringComparison.Ordinal))
+                {
+                    var preview = DevicePreviewOf(frame);
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            db.TouchDeviceConversation(peer, preview, frame.CreatedAt);
+                        }
+                        catch (Exception)
+                        {
+                            // 库关闭/退出清理竞态：预览漏一次不影响消息本身
+                        }
+                    });
+                }
+            }
+            catch (Exception)
+            {
+                // 身份读取失败时不更新列表预览
+            }
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (MainWindow is not MainWindow view) return;
+            view.HandleDeviceMessage(frame);
+            view.Repaint();
+        });
+    }
+
+    private static string DevicePreviewOf(DeviceMessageFrame frame)
+    {
+        var raw = frame.IsFile
+            ? "[文件] " + (string.IsNullOrWhiteSpace(frame.FileName) ? "文件" : frame.FileName)
+            : (frame.Body ?? "").Trim();
+        return raw.Length > 120 ? raw.Substring(0, 120) + "…" : raw;
     }
 
     /// <summary>
@@ -636,8 +675,6 @@ public partial class App : Application
             var reset = new SpaceReset(
                 stopSync: async () =>
                 {
-                    _chat?.Close();
-                    _chat = null;
                     // 直传监听按空间开：退出空间后旧目录/旧对端都不该再收任何连接
                     _peer?.Dispose();
                     _peer = null;

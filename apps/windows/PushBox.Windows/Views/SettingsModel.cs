@@ -133,7 +133,7 @@ public sealed record DeviceRow(string DeviceId, string Name, string Platform, lo
     /// <summary>离线也能发文字（服务端先落库）；直传文件要等对方在线，所以按钮文案分两种。</summary>
     public bool CanChat => !Revoked && !Current;
 
-    public string ChatText => Online ? "聊天" : "留言";
+    public string ChatText => Online ? "发消息" : "留言";
 }
 
 /// <summary>

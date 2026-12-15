@@ -325,8 +325,7 @@ public sealed class PeerTransferService : IDisposable
                 var msgId = Str(root, "msg_id") ?? "";
                 if (to != identity.DeviceId || from.Length == 0 || msgId.Length == 0) return;
                 var ts = Num(root, "ts");
-                if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ts) > ClockSkewMillis)
-                    return;
+                if (Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - ts) > ClockSkewMillis) return;
 
                 var peers = await _client.DevicesAsync(identity, ct).ConfigureAwait(false);
                 var peer = peers.FirstOrDefault(d => d.DeviceId == from);
@@ -340,8 +339,7 @@ public sealed class PeerTransferService : IDisposable
                 var sha = Str(file, "sha256") ?? "";
                 if (name.Length == 0 || size < 0 || sha.Length != 64) return;
                 var signed = PeerCanonical.Hello(from, to, msgId, ts, nonce, ephPub, name, size, sha, 0);
-                if (!Ed25519Sign.Verify(peerSign, signed, B64Url.Decode(Str(root, "sig") ?? "")))
-                    return;
+                if (!Ed25519Sign.Verify(peerSign, signed, B64Url.Decode(Str(root, "sig") ?? ""))) return;
 
                 System.IO.Directory.CreateDirectory(DirectoryPath);
                 var safe = PeerAddresses.SanitizeFileName(name);

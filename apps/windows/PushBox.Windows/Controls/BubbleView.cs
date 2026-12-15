@@ -363,6 +363,117 @@ public static class BubbleView
 }
 
 /// <summary>
+/// 设备单聊一条消息的外壳：沿用推送消息的气泡几何（头像 40 + 间距 8 + 圆角 8 / 1px 描边 /
+/// 12×10 内边距，时间戳压在气泡下方、与正文起点对齐）；<c>outgoing</c> 为真时整行左右镜像
+/// （头像在右、气泡靠右、时间戳右对齐）。气泡本体 <see cref="Surface"/> 交给调用方随面板宽度钉 MaxWidth。
+/// </summary>
+public sealed class DeviceBubbleView : Grid
+{
+    public Border Surface { get; }
+
+    public AvatarBox Avatar { get; }
+
+    private DeviceBubbleView(Border surface, AvatarBox avatar)
+    {
+        Surface = surface;
+        Avatar = avatar;
+    }
+
+    public static DeviceBubbleView Build(FrameworkElement body, string displayName, bool outgoing,
+        string timestamp, MarkdownStyle style)
+    {
+        var surface = new Border
+        {
+            // 对方用推送气泡那支底；己方用 AccentTint（微信自己那一侧的浅绿），
+            // 描边、圆角、内边距与推送气泡逐项相同
+            Background = outgoing ? style.BadgeBackground : style.BlockBackground,
+            BorderBrush = style.BubbleBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(BubbleView.BubbleRadius),
+            Padding = new Thickness(BubbleView.BubblePadX, BubbleView.BubblePadY,
+                BubbleView.BubblePadX, BubbleView.BubblePadY),
+            HorizontalAlignment = outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+            Child = body
+        };
+
+        var wrapper = new Grid();
+        wrapper.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        wrapper.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var column = new StackPanel
+        {
+            HorizontalAlignment = outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left
+        };
+        var bubbleRow = new Grid();
+        // 星号列与推送气泡同一条理由：Auto 列会把正文按无限宽量成一条不折行的长条
+        bubbleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        bubbleRow.Children.Add(surface);
+        column.Children.Add(bubbleRow);
+        Grid.SetRow(column, 0);
+        wrapper.Children.Add(column);
+
+        if (timestamp.Length > 0)
+        {
+            var stamp = new TextBlock
+            {
+                Text = timestamp,
+                FontFamily = style.Body,
+                FontSize = MarkdownStyle.LabelSize,
+                Foreground = style.Muted,
+                HorizontalAlignment = outgoing ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                // 让出 头像 40 + 间距 8，与推送气泡下方那行时间戳同一个数
+                Margin = outgoing ? new Thickness(0, 2, 48, 0) : new Thickness(48, 2, 0, 0)
+            };
+            Grid.SetRow(stamp, 1);
+            wrapper.Children.Add(stamp);
+        }
+
+        var avatar = new AvatarBox
+        {
+            Width = 40,
+            Height = 40,
+            Side = 40,
+            DisplayName = displayName,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        var spacer = new Border { Width = 8 };
+
+        var view = new DeviceBubbleView(surface, avatar)
+        {
+            VerticalAlignment = VerticalAlignment.Top,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        if (outgoing)
+        {
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(wrapper, 0);
+            Grid.SetColumn(spacer, 1);
+            Grid.SetColumn(avatar, 2);
+        }
+        else
+        {
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            view.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetColumn(avatar, 0);
+            Grid.SetColumn(spacer, 1);
+            Grid.SetColumn(wrapper, 2);
+        }
+        view.Children.Add(wrapper);
+        view.Children.Add(spacer);
+        view.Children.Add(avatar);
+        return view;
+    }
+
+    public void SetBubbleMaxWidth(double maxWidth)
+    {
+        if (maxWidth > 0 && double.IsFinite(maxWidth)) Surface.MaxWidth = maxWidth;
+    }
+}
+
+/// <summary>
 /// 一条消息的图位：<b>竖排九宫格</b>，不横向滚动（与 Android 的 <c>MediaGrid</c> 同一张表：
 /// MediaImages.kt:249-289）。横排那条路在手机上已经被推翻，PC 再横排就等于两端渲染不一致——
 /// 而 §12 P3 验收③ 判的正是这个。1 张占一个 220 宽的大格按原比例铺，2~9 张是 88 见方的格子

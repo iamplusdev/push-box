@@ -14,13 +14,18 @@ namespace PushBox.Windows.Views;
 
 public sealed record ConversationItem(string ChannelNo, string SenderId, string DisplayName,
     string? Summary, long LastMsgAt, int UnreadCount, bool Pinned, bool Muted, string? LastLevel,
-    long LastReadSeq, string? AvatarPath = null)
+    long LastReadSeq, string? AvatarPath = null, bool IsDevice = false)
 {
+    public const string DeviceChannelNo = "__device__";
+
     /// <summary>右上角那一格：今天给时分，更早给日期——上周的消息显示成"14:32"会被读成今天刚到。</summary>
     public string ClockText => TimeFormat.ListClock(LastMsgAt);
 
     /// <summary>§4.5 的头像对象标识：sender_id 的 sha256，本机能算出来，不等 <c>sender_avatar</c> 那一列。</summary>
     public string AvatarToken => DeviceClient.AvatarTokenFor(SenderId);
+
+    /// <summary>设备会话在列表里的类型标记；频道会话没有。</summary>
+    public string? BadgeText => IsDevice ? "设备" : null;
 
     /// <summary>Android 那边未读不是红点而是纯数字，&gt;99 收敛成 "99+"（§9.1 的 badge.unread 只上颜色）。</summary>
     public string? UnreadText => UnreadCount <= 0 ? null : UnreadCount > 99 ? "99+" : UnreadCount.ToString();
@@ -280,10 +285,26 @@ public sealed class MainModel
     /// 托盘那个角标用的是同一份。只要某<b>一条</b>会话线——打开、置顶、改名——都走
     /// <see cref="DeviceStore.FindConversation"/> 的主键点查，别为它扫整张表。</summary>
     public IReadOnlyList<ConversationItem> Conversations() =>
-        _db.Conversations().Select(AsItem).ToList();
+        _db.Conversations().Select(AsItem)
+            .Concat(_db.DeviceConversations().Select(AsDeviceItem))
+            .OrderByDescending(c => c.Pinned)
+            .ThenByDescending(c => c.LastMsgAt)
+            .ToList();
 
     /// <summary>托盘那一行的未读总数（§7.3 的角标在 PC 上没有 launcher 可挂，落点是 tooltip）。</summary>
     public int TotalUnread() => Conversations().Sum(c => c.UnreadCount);
+
+    public void RemoveDeviceConversation(string peerId)
+    {
+        _db.DeleteDeviceConversation(peerId);
+        if (_selected is { IsDevice: true } sel && sel.SenderId == peerId)
+        {
+            CloseConversation();
+            return;
+        }
+
+        Raise();
+    }
 
     /// <summary>日期筛选状态：指哪一天、怎么称呼它。窗口只照抄，不自己判断。</summary>
     public bool IsDateFiltered => _dateFilterDay is not null;
@@ -295,13 +316,13 @@ public sealed class MainModel
 
     /// <summary>这条会话在本地库里占着哪几个自然日（倒序）。筛的是时间，不是正文。</summary>
     public IReadOnlyList<DeviceStore.MessageDay> MessageDays() =>
-        _selected is null
+        _selected is null || _selected.IsDevice
             ? Array.Empty<DeviceStore.MessageDay>()
             : _db.MessageDays(_selected.ChannelNo, _selected.SenderId);
 
     public void SetDateFilter(string day)
     {
-        if (_selected is null || string.IsNullOrWhiteSpace(day)) return;
+        if (_selected is null || _selected.IsDevice || string.IsNullOrWhiteSpace(day)) return;
         _dateFilterDay = day;
         Raise();
     }
@@ -315,9 +336,11 @@ public sealed class MainModel
 
     /// <summary>筛了日期就只看那一天（直接查库，不走 7 天窗口那套游标）；不筛就是原来的时间线。</summary>
     public IReadOnlyList<TimelineItem> Timeline() =>
-        _selected is not null && _dateFilterDay is { } day
-            ? BuildTimeline(_db.MessagesOfDay(_selected.ChannelNo, _selected.SenderId, day, DayLimit), _selected)
-            : BuildTimeline(DisplayRows());
+        _selected is null || _selected.IsDevice
+            ? Array.Empty<TimelineItem>()
+            : _dateFilterDay is { } day
+                ? BuildTimeline(_db.MessagesOfDay(_selected.ChannelNo, _selected.SenderId, day, DayLimit), _selected)
+                : BuildTimeline(DisplayRows());
 
     /// <summary>
     /// 只读地看一眼<b>别的</b>会话的第一屏：不动游标、不清红点、不广播，也不碰 <see cref="_window"/>。
@@ -476,6 +499,19 @@ public sealed class MainModel
     /// </summary>
     public void Open(string channelNo, string senderId)
     {
+        if (channelNo == ConversationItem.DeviceChannelNo)
+        {
+            if (_db.FindDeviceConversation(senderId) is not { } device) return;
+            ResetHistoryWindow();
+            _dateFilterDay = null;
+            _window = new List<MessageRow>();
+            _windowBelow = long.MaxValue;
+            _olderThanSeq = long.MaxValue;
+            _selected = AsDeviceItem(device);
+            Raise();
+            return;
+        }
+
         // 存在性用主键点查：整张会话表（带未读与 level 两个相关子查询）不是这一句要的东西
         if (_db.FindConversation(channelNo, senderId) is null) return;
 
@@ -512,7 +548,7 @@ public sealed class MainModel
     /// </summary>
     public void MarkSelectedRead()
     {
-        if (_selected is not { } selected) return;
+        if (_selected is not { } selected || selected.IsDevice) return;
         _reporter.MarkRead(selected.ChannelNo, selected.SenderId);
         _onConversationRead?.Invoke(selected.ChannelNo, selected.SenderId);
         _selected = ReadSelected(selected.ChannelNo, selected.SenderId) ?? _selected;
@@ -538,7 +574,7 @@ public sealed class MainModel
     /// </summary>
     public int Reload()
     {
-        if (_selected is null) return 0;
+        if (_selected is null || _selected.IsDevice) return 0;
         var known = new HashSet<string>(_window.ConvertAll(m => m.MsgId));
         _window = ClipToWindow(_db.MessagesPage(_selected.ChannelNo, _selected.SenderId, _windowBelow,
             Math.Max(PageLimit, _window.Count + PageLimit)).ToList());
@@ -886,6 +922,11 @@ public sealed class MainModel
     private static ConversationItem AsItem(ConversationRow row) =>
         new(row.ChannelNo, row.SenderId, row.DisplayName, row.LastSummary, row.LastMsgAt,
             row.UnreadCount, row.Pinned, row.Muted, row.LastLevel, row.LastReadSeq, row.AvatarPath);
+
+    private static ConversationItem AsDeviceItem(DeviceConversationRow row) =>
+        new(ConversationItem.DeviceChannelNo, row.PeerId, row.DisplayName,
+            string.IsNullOrWhiteSpace(row.LastPreview) ? "设备直连对话" : row.LastPreview,
+            row.LastMsgAt, 0, false, false, null, 0, null, true);
 
     /// <summary>
     /// 时间线 = 消息 + 日期分节头。分节触发只看"与上一条是否同一天"，与 Android 一致。

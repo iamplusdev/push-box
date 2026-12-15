@@ -19,6 +19,7 @@ using PushBox.Windows.Data;
 using PushBox.Windows.Logging;
 using PushBox.Windows.Media;
 using PushBox.Windows.Net;
+using PushBox.Windows.Peer;
 using PushBox.Windows.Sync;
 using PushBox.Windows.Themes;
 using PushBox.Windows.Update;
@@ -35,6 +36,10 @@ public partial class MainWindow : Window
     private readonly MainModel _model;
     private readonly MediaLoader _media;
     private readonly SyncEngine? _engine;
+    private readonly DeviceStore _db;
+    private readonly IdentityStore _identities;
+    private readonly PeerTransferService? _peer;
+    private DeviceChatPanel? _devicePanel;
 
     /// <summary>7 天窗口上沿之后向服务端要旧历史的通道；用例的窗口不给它，那一路就自然不出现。</summary>
     private readonly DeviceClient? _client;
@@ -124,13 +129,16 @@ public partial class MainWindow : Window
     public MainWindow(DeviceStore db, IdentityStore identities, ReadReporter reporter,
         DeleteReporter deletions, MediaLoader media, SyncEngine? engine = null,
         WindowGeometry? restore = null, DeviceClient? client = null,
-        Action<string, string>? onConversationRead = null)
+        Action<string, string>? onConversationRead = null, PeerTransferService? peer = null)
     {
         InitializeComponent();
         TitleBarTheme.Follow(this);
         RailVersion.Text = "v" + UpdateClient.CurrentVersion();
         ApplyGeometry(restore);
         _client = client;
+        _db = db;
+        _identities = identities;
+        _peer = peer;
         _model = new MainModel(db, identities, reporter, deletions,
             new FulltextService(db, identities),
             client is null ? null : FetchOlderFromServer,
@@ -442,7 +450,7 @@ public partial class MainWindow : Window
     private void OnClearConversation(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        if (row is null) return;
+        if (row is null || row.IsDevice) return;
         _ = ClearConversationFromUiAsync(row.ChannelNo, row.SenderId, row.DisplayName);
     }
 
@@ -453,21 +461,21 @@ public partial class MainWindow : Window
     private void OnTogglePin(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        if (row is null) return;
+        if (row is null || row.IsDevice) return;
         _model.TogglePinned(row.ChannelNo, row.SenderId);
     }
 
     private void OnToggleMute(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        if (row is null) return;
+        if (row is null || row.IsDevice) return;
         _model.ToggleMuted(row.ChannelNo, row.SenderId);
     }
 
     private void OnRenameConversation(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        if (row is null) return;
+        if (row is null || row.IsDevice) return;
         var next = Prompt("重命名这条会话", row.DisplayName);
         if (next == null) return;
         _model.Rename(row.ChannelNo, row.SenderId, next);
@@ -477,7 +485,7 @@ public partial class MainWindow : Window
     private void OnSetAvatar(object sender, RoutedEventArgs e)
     {
         var row = RowOf(sender);
-        if (row is null) return;
+        if (row is null || row.IsDevice) return;
         var file = PickImageFile();
         if (file is not { Length: > 0 }) return;
         _model.SetAvatar(row.ChannelNo, row.SenderId, file);
@@ -490,8 +498,21 @@ public partial class MainWindow : Window
         var row = menu.PlacementTarget is FrameworkElement target
             ? target.DataContext as ConversationItem
             : null;
+        if (menu.Tag is MenuItem extra) menu.Items.Remove(extra);
+        if (row is { IsDevice: true })
+        {
+            foreach (var item in menu.Items)
+                if (item is UIElement entry) entry.Visibility = Visibility.Collapsed;
+            var remove = new MenuItem { Header = "移除会话", Tag = "remove-device" };
+            remove.Click += (_, _) => _model.RemoveDeviceConversation(row.SenderId);
+            menu.Items.Add(remove);
+            menu.Tag = remove;
+            return;
+        }
+        menu.Tag = null;
         foreach (var entry in menu.Items.OfType<MenuItem>())
         {
+            entry.Visibility = Visibility.Visible;
             if (row is null) continue;
             entry.Header = (entry.Tag as string) switch
             {
@@ -500,6 +521,8 @@ public partial class MainWindow : Window
                 _ => entry.Header
             };
         }
+        foreach (var item in menu.Items)
+            if (item is UIElement entry) entry.Visibility = Visibility.Visible;
     }
 
     /// <summary>顶栏那颗齿轮：设置窗由装配层开（主窗不认识设置窗，正如它不认识托盘）。</summary>
@@ -649,7 +672,7 @@ public partial class MainWindow : Window
     /// <summary>开/收日期浮层。没开会话时没有可筛的对象，Ctrl+G 与按钮都当没按。</summary>
     public bool ToggleDatePicker()
     {
-        if (_model.Selected is null) return false;
+        if (_model.Selected is null || _model.Selected.IsDevice) return false;
         if (DatePickerOpen)
         {
             SetDatePickerOpen(false);
@@ -666,7 +689,7 @@ public partial class MainWindow : Window
     /// </summary>
     public void OpenDatePicker()
     {
-        if (_model.Selected is null) return;
+        if (_model.Selected is null || _model.Selected.IsDevice) return;
         var basis = _model.DateFilterDay;
         _pickerMonth = DateTime.TryParseExact(basis, "yyyy-MM-dd", CultureInfo.InvariantCulture,
             DateTimeStyles.None, out var selected)
@@ -859,6 +882,19 @@ public partial class MainWindow : Window
     /// 会话列表每次都是现从库里取的，所以这里不需要模型配合做任何失效。</summary>
     public void Repaint() => Refresh();
 
+    /// <summary>长连接推来的设备消息：当前右侧正开着这条设备会话时直接进气泡列表。</summary>
+    public void HandleDeviceMessage(DeviceMessageFrame frame)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => HandleDeviceMessage(frame));
+            return;
+        }
+
+        if (_model.Selected is { IsDevice: true } sel && _devicePanel?.PeerId == sel.SenderId)
+            _devicePanel.HandleMessage(frame);
+    }
+
     /// <summary>用例入口：把引擎那条"状态变了 → 重取当前会话 + 异步抬会话表 → 画一屏"的路走一遍。
     /// 真引擎的状态只跟网络事件走，用例等不到一个确定时刻；而这条路的要点正是"画是异步回来的"。</summary>
     public void ApplyStateForTest(SyncState state) => ApplyEngineState(state);
@@ -962,6 +998,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _watched = null;
+        _devicePanel?.Detach();
         _model.Changed -= OnModelChanged;
         ThemeManager.Changed -= OnThemeChanged;
         _media.AvatarInvalidated -= AvatarBox.Invalidate;
@@ -1083,7 +1120,7 @@ public partial class MainWindow : Window
     /// 日期筛选是一屏查出来的历史，没有"底部之外又来了新消息"这回事，胶囊在这一屏不出现。</summary>
     private void PaintNewBelow()
     {
-        var count = _model.IsDateFiltered ? 0 : _newBelow;
+        var count = _model.IsDateFiltered || _model.Selected is { IsDevice: true } ? 0 : _newBelow;
         NewBelow.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NewBelowText.Text = count > 0 ? MainModel.NewBelowLabel(count) : string.Empty;
     }
@@ -1105,6 +1142,13 @@ public partial class MainWindow : Window
     /// </summary>
     private void PaintOlderNotice()
     {
+        if (_model.Selected is { IsDevice: true })
+        {
+            OlderNotice.Visibility = Visibility.Collapsed;
+            OlderNoticeText.Text = string.Empty;
+            return;
+        }
+
         // 筛着日期时这一屏是查出来的某一天，服务端补历史那条线不在这一屏的账上
         var filtered = _model.IsDateFiltered;
         var loading = !filtered && _model.IsLoadingOlder;
@@ -1261,6 +1305,31 @@ public partial class MainWindow : Window
 
     private void RenderTimeline(MarkdownStyle style)
     {
+        if (_model.Selected is { IsDevice: true } device)
+        {
+            NoConversationBar.Visibility = Visibility.Collapsed;
+            ConversationTitle.Text = device.DisplayName;
+            PaintDateFilter(false);
+            TimelineEmpty.Visibility = Visibility.Collapsed;
+            OlderNotice.Visibility = Visibility.Collapsed;
+            ChannelTimelinePane.Visibility = Visibility.Collapsed;
+            if (_client is not null && _peer is not null)
+            {
+                EnsureDeviceChat(device, style);
+                DeviceChatHost.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                DeviceChatHost.Visibility = Visibility.Collapsed;
+            }
+
+            return;
+        }
+
+        DeviceChatHost.Visibility = Visibility.Collapsed;
+        if (_devicePanel is { PeerId: not null }) _devicePanel.Detach();
+        ChannelTimelinePane.Visibility = Visibility.Visible;
+
         // 这一段是"切会话卡不卡"里唯一还没被拆开看的部分，所以再分两半：建行与换集合记在
         // _switchBuildMs，量底那三趟记在 _switchMeasureMs（后者由 SyncTimeline 自己入账）
         var laid = Stopwatch.StartNew();
@@ -1332,6 +1401,7 @@ public partial class MainWindow : Window
         var next = new List<(string ChannelNo, string SenderId)>();
         foreach (var item in conversations)
         {
+            if (item.IsDevice) continue;
             if (next.Count >= BubbleCache.RememberedConversations - 1) break;
             var key = (item.ChannelNo, item.SenderId);
             if (_prewarmed.Contains(key)) continue;
@@ -1478,6 +1548,26 @@ public partial class MainWindow : Window
         OpenAndSnap(item.ChannelNo, item.SenderId);
     }
 
+    private void EnsureDeviceChat(ConversationItem item, MarkdownStyle style)
+    {
+        if (_client is null || _peer is null) return;
+        if (_devicePanel is null)
+        {
+            _devicePanel = new DeviceChatPanel();
+            _devicePanel.ConversationChanged += () =>
+            {
+                if (Dispatcher.CheckAccess()) Refresh();
+                else Dispatcher.BeginInvoke(Refresh);
+            };
+            DeviceChatHost.Content = _devicePanel;
+        }
+
+        var saved = _db.FindDeviceConversation(item.SenderId);
+        var row = new DeviceRow(item.SenderId, item.DisplayName, saved?.Platform ?? "",
+            0, 0, false, false);
+        _devicePanel.Attach(_client, _identities, _peer, row, _db, style);
+    }
+
     /// <summary>
     /// 打开一条会话、从底部看起，顺带把这一拍的分段耗时记进留痕（§ perf 第 1 步：微信那四条机制
     /// 动的是四段不同的账——取数、列表、建行、量底，先量出卡在哪一段才知道下一步该动哪一层）。
@@ -1490,6 +1580,13 @@ public partial class MainWindow : Window
         _switchListMs = _switchBuildMs = _switchMeasureMs = 0;
         _model.Open(channelNo, senderId);
         UpdateWatched();
+        if (_model.Selected is { IsDevice: true })
+        {
+            _newBelow = 0;
+            PaintNewBelow();
+            return;
+        }
+
         // Open 结尾的 Raise 在同一次派发周期里就把整屏画完了，所以此刻四段都记过账了：
         // 到这里为止的墙钟扣掉它们，剩下的那截就是取数（会话点查、一页消息、本地已读）
         var painted = clock.ElapsedMilliseconds;

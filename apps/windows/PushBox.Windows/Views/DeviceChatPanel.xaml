@@ -1,0 +1,56 @@
+<UserControl x:Class="PushBox.Windows.Views.DeviceChatPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" x:Name="PresenceText" Style="{DynamicResource Text.Small}"
+                   Foreground="{DynamicResource Fg.Secondary}" Margin="16,6,16,0" />
+
+        <!-- 消息流与频道时间线同一套留白：不套卡片外框，头像 + 气泡直接铺在页面底上 -->
+        <ScrollViewer Grid.Row="1" x:Name="MessageScroll"
+                      VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled"
+                      Padding="8,12,12,12">
+            <StackPanel x:Name="MessageStack" />
+        </ScrollViewer>
+
+        <!-- 底部输入区：仿微信，文件按钮在左、输入框居中、发送在右 -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0"
+                Padding="16,10,16,12">
+            <StackPanel>
+                <TextBlock x:Name="Notice" Style="{DynamicResource Text.Small}" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Level.Error}" Margin="0,0,0,6" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Button Grid.Column="0" Content="＋ 文件" Width="84" Margin="0,0,8,0" Click="OnSendFile"
+                            ToolTip="选择要传输的文件（只走设备直连）"
+                            Style="{DynamicResource Button.Secondary}" VerticalAlignment="Bottom" />
+                    <Border Grid.Column="1" CornerRadius="6" BorderThickness="1"
+                            BorderBrush="{DynamicResource Divider}"
+                            Background="{DynamicResource Bg.Elevated}" VerticalAlignment="Bottom">
+                        <TextBox x:Name="InputBox" Height="56" AcceptsReturn="True"
+                                 TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="8,6"
+                                 BorderThickness="0" Background="Transparent"
+                                 PreviewKeyDown="OnInputPreviewKeyDown"
+                                 ToolTip="Enter 发送，Shift+Enter 换行；文字走服务端同步，文件只走设备间直连" />
+                    </Border>
+                    <Button Grid.Column="2" Content="发送" Width="72" Margin="8,0,0,0" Click="OnSendText"
+                            Style="{DynamicResource Button.Primary}" VerticalAlignment="Bottom" />
+                </Grid>
+                <TextBlock Style="{DynamicResource Text.Small}" Margin="0,6,0,0" TextWrapping="Wrap"
+                           Foreground="{DynamicResource Fg.Secondary}"
+                           Text="大文件只走直连：同一局域网或双方都有原生 IPv6 时最快；经 IPv4 公网/EdgeOne 不会中转文件。" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

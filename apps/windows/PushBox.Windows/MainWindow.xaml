@@ -193,9 +193,16 @@
                             <TextBlock Grid.Column="1" Text="{Binding DisplayName}" Style="{DynamicResource Text.H3}"
                                        Foreground="{DynamicResource Fg.Primary}"
                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" />
-                            <TextBlock Grid.Column="2" Text="{Binding FlagsText}" Style="{DynamicResource Text.Label}"
-                                       VerticalAlignment="Center" Margin="2,0,0,0"
-                                       Foreground="{DynamicResource Fg.Secondary}" />
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                                        Margin="2,0,0,0">
+                                <TextBlock Text="{Binding BadgeText}" Style="{DynamicResource Text.Label}"
+                                           Foreground="{DynamicResource Accent}"
+                                           Visibility="{Binding BadgeText, Converter={StaticResource HasValue}}"
+                                           Margin="0,0,4,0" />
+                                <TextBlock Text="{Binding FlagsText}" Style="{DynamicResource Text.Label}"
+                                           VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Fg.Secondary}" />
+                            </StackPanel>
                         </Grid>
                         <!-- 摘要限两行：Text.Small 行高 18，36 正好两行；开 Wrap 之后
                              截断才落在第二行末尾，而不是把整段压成一行。
@@ -438,7 +445,7 @@
                 <Border Grid.Row="0" Height="1" VerticalAlignment="Bottom"
                         Background="{DynamicResource Divider}" />
 
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="1" x:Name="ChannelTimelinePane">
                     <!-- 虚拟化：滚动条必须长在 ItemsControl 自己的模板里。外面再套一个 ScrollViewer 的话，
                          面板会被按无限高测量，虚拟化整个失效——几千条历史就会在每次切会话时全量排版一遍。
                          这一层铺满整个对话区：滚动条因此贴在最右边，而消息列的上限交给模板里的
@@ -510,6 +517,9 @@
                                    Foreground="{DynamicResource Fg.Secondary}" />
                     </Button>
                 </Grid>
+
+                <!-- 设备单聊和频道推送共用右侧消息区：选中设备会话时换这一块上来 -->
+                <ContentControl Grid.Row="1" x:Name="DeviceChatHost" Visibility="Collapsed" />
 
                 <!-- §9.3 空会话/未选中：插画 + 文案。这一块是**要**居中的（它不是消息列表，是一句提示） -->
                 <Border Grid.Row="1" x:Name="NoConversationBar" Background="{DynamicResource Bg.Page}">
