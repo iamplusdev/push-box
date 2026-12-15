@@ -46,9 +46,9 @@ class SyncEngine(
     private val notifier: Notifier,
     private val endpoints: EndpointSelector? = null,
     /** 同 Space 设备上下线；只是提示，进列表页以 REST 的设备快照为准。 */
-    private val onPresence: (PresenceFrame) -> Unit = {},
+    private val onPresenceFrame: (PresenceFrame) -> Unit = {},
     /** 同 Space 设备单聊帧；UI 层决定要不要落缓存，入库不归这里。 */
-    private val onDeviceMessage: (DeviceMessageFrame) -> Unit = {},
+    private val onDeviceMessageFrame: (DeviceMessageFrame) -> Unit = {},
     /** 服务器地址是可配的（§11.1 联调用局域网 IP），所以按 identity 现取。 */
     private val apiFactory: (Identity) -> PushBoxApi,
 ) {
@@ -142,11 +142,11 @@ class SyncEngine(
                     }
 
                     override fun onPresence(presence: PresenceFrame) {
-                        onPresence(presence)
+                        onPresenceFrame(presence)
                     }
 
                     override fun onDeviceMessage(message: DeviceMessageFrame) {
-                        onDeviceMessage(message)
+                        onDeviceMessageFrame(message)
                     }
 
                     override fun onConnected() {

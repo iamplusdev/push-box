@@ -65,6 +65,14 @@ class App : android.app.Application() {
 
     fun onDeviceMessage(message: cn.iamplus.pushbox.net.DeviceMessageFrame) {
         deviceMessages.tryEmit(message)
+        scope.launch {
+            val own = identity.load()?.deviceId ?: return@launch
+            val peer = if (message.fromDevice == own) message.toDevice else message.fromDevice
+            if (peer.isBlank() || peer == own) return@launch
+            dao.touchDeviceConversation(peer,
+                cn.iamplus.pushbox.data.deviceMessagePreview(
+                    message.isFile, message.text, message.fileName), message.createdAt)
+        }
     }
 
     /** 通知总开关，"我的"页可切换；Notifier 在弹通知前读它。 */
@@ -305,7 +313,7 @@ class App : android.app.Application() {
         identity = IdentityStore(this)
         db = Room.databaseBuilder(this, PushBoxDatabase::class.java, "pushbox.db")
             .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
             .fallbackToDestructiveMigration()
             .build()
         notifier = Notifier(this)
@@ -458,6 +466,15 @@ class App : android.app.Application() {
                 db.execSQL("DROP TRIGGER IF EXISTS messages_fts_au")
                 db.execSQL("DROP TRIGGER IF EXISTS messages_fts_ad")
                 db.execSQL("DROP TABLE IF EXISTS messages_fts")
+            }
+        }
+
+        // v9→v10：设备单聊保存到消息列表。只加一张本地会话表，不动频道会话与消息。
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS device_conversations (" +
+                    "peer_id TEXT NOT NULL, name TEXT NOT NULL, platform TEXT NOT NULL, " +
+                    "last_msg_at INTEGER NOT NULL, last_preview TEXT NOT NULL, PRIMARY KEY(peer_id))")
             }
         }
 

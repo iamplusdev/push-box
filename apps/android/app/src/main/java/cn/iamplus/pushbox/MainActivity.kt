@@ -640,6 +640,7 @@ private fun MainShell(identity: Identity,
     val messagesVm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
     val conversationsState by messagesVm.conversations.collectAsState()
     val conversations = conversationsState.orEmpty()
+    val deviceConversationsState by messagesVm.deviceConversations.collectAsState()
     val open = remember(openChannel, openSender, openFocus, conversations) {
         val channel = openChannel
         val sender = openSender
@@ -767,13 +768,20 @@ private fun MainShell(identity: Identity,
             when (tab) {
                 0 -> MessagesTab(identity, conversationsState, content,
                     onOpen = { row, focus -> showConversation(ConversationTarget(row, focus)) },
-                    onNavigateToChannels = { tab = 1; channelSheet = true })
+                    onNavigateToChannels = { tab = 1; channelSheet = true },
+                    deviceConversations = deviceConversationsState,
+                    onOpenDevice = { row ->
+                        openDeviceId = row.peerId
+                        openDeviceName = row.name
+                        openDevicePlatform = row.platform
+                    })
                 1 -> ChannelsTab(identity, content,
                     addOpen = channelSheet, onAddOpenChange = { channelSheet = it },
                     detailChannelNo = openChannelDetail, onOpenDetail = { openChannelDetail = it })
                 else -> SettingsTab(identity, openSettingsPage,
                     onPage = { settingsPage = it?.name }, modifier = content, onLogout = onLogout,
                     onOpenDeviceChat = { dev ->
+                        messagesVm.ensureDeviceConversation(dev.deviceId, dev.name, dev.platform)
                         openDeviceId = dev.deviceId
                         openDeviceName = dev.name
                         openDevicePlatform = dev.platform

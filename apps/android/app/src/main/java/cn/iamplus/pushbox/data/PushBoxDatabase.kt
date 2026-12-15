@@ -107,6 +107,25 @@ data class SyncRow(
     @ColumnInfo(name = "last_sync_at") val lastSyncAt: Long = 0,
 )
 
+/** 设备列表里点"发消息"后保存进消息列表的一条设备会话；消息正文仍从服务端 device_messages 拉。 */
+@Entity(tableName = "device_conversations")
+data class DeviceConversationRow(
+    @PrimaryKey @ColumnInfo(name = "peer_id") val peerId: String,
+    val name: String,
+    val platform: String = "",
+    @ColumnInfo(name = "last_msg_at") val lastMsgAt: Long = 0,
+    @ColumnInfo(name = "last_preview") val lastPreview: String = "",
+)
+
+internal fun deviceMessagePreview(isFile: Boolean, body: String?, fileName: String?): String {
+    val raw = if (isFile) {
+        "[文件] " + fileName.orEmpty().ifBlank { "文件" }
+    } else {
+        body.orEmpty().trim()
+    }
+    return if (raw.length > 120) raw.take(120) + "…" else raw
+}
+
 /** §7.4 清已读图片缓存用的投影行：只取 msg_id + media_count 两列，不还原整条消息。 */
 data class ReadMediaRow(val msgId: String, val mediaCount: Int)
 
@@ -121,6 +140,38 @@ interface PushBoxDao {
 
     @Query("SELECT * FROM conversations ORDER BY pinned DESC, last_msg_at DESC")
     fun conversations(): Flow<List<ConversationRow>>
+
+    @Query("SELECT * FROM device_conversations ORDER BY last_msg_at DESC")
+    fun deviceConversations(): Flow<List<DeviceConversationRow>>
+
+    @Query("SELECT * FROM device_conversations WHERE peer_id = :peerId")
+    suspend fun deviceConversation(peerId: String): DeviceConversationRow?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDeviceConversation(row: DeviceConversationRow): Long
+
+    @Query("UPDATE device_conversations SET name = :name, platform = :platform WHERE peer_id = :peerId")
+    suspend fun updateDeviceConversationProfile(peerId: String, name: String, platform: String)
+
+    /** 设备列表里的"发消息"建一条会话；已存在时只刷新名称与平台，不动时间/摘要。 */
+    @Transaction
+    suspend fun ensureDeviceConversation(peerId: String, name: String, platform: String) {
+        if (insertDeviceConversation(DeviceConversationRow(peerId, name, platform)) == 0L) {
+            updateDeviceConversationProfile(peerId, name, platform)
+        }
+    }
+
+    /** 只更新已经保存过的会话，避免没点过"发消息"的设备凭空出现在消息列表。 */
+    @Query("""
+        UPDATE device_conversations SET
+          last_preview = CASE WHEN :at >= last_msg_at THEN :preview ELSE last_preview END,
+          last_msg_at = MAX(last_msg_at, :at)
+        WHERE peer_id = :peerId
+    """)
+    suspend fun touchDeviceConversation(peerId: String, preview: String, at: Long)
+
+    @Query("DELETE FROM device_conversations WHERE peer_id = :peerId")
+    suspend fun deleteDeviceConversation(peerId: String)
 
     @Query("SELECT * FROM messages WHERE channel_no = :channelNo AND sender_id = :senderId " +
         "ORDER BY seq DESC LIMIT :limit")
@@ -419,8 +470,8 @@ interface PushBoxDao {
     }
 }
 
-@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class], version = 9,
-    exportSchema = false)
+@Database(entities = [MessageRow::class, ConversationRow::class, SyncRow::class,
+    DeviceConversationRow::class], version = 10, exportSchema = false)
 abstract class PushBoxDatabase : androidx.room.RoomDatabase() {
     abstract fun dao(): PushBoxDao
 }

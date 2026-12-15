@@ -52,6 +52,8 @@ internal fun conversationMessages(
 internal class MessagesViewModel(private val app: App) : ViewModel() {
     val conversations = app.dao.conversations().stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val deviceConversations = app.dao.deviceConversations().stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _fetching = MutableStateFlow<Set<String>>(emptySet())
     val fetching = _fetching.asStateFlow()
@@ -194,6 +196,18 @@ internal class MessagesViewModel(private val app: App) : ViewModel() {
 
     fun consumeClearError() {
         _clearError.value = null
+    }
+
+    fun ensureDeviceConversation(peerId: String, name: String, platform: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.dao.ensureDeviceConversation(peerId, name.ifBlank { peerId }, platform)
+        }
+    }
+
+    fun removeDeviceConversation(peerId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.dao.deleteDeviceConversation(peerId)
+        }
     }
 
     // 本地清未读必须随详情离屏取消，不能把离屏后刚收到的消息也清掉。

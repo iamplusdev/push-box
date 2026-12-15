@@ -12,11 +12,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -49,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -59,6 +67,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.R
 import cn.iamplus.pushbox.data.Identity
+import cn.iamplus.pushbox.data.deviceMessagePreview
 import cn.iamplus.pushbox.net.DeviceMessageFrame
 import cn.iamplus.pushbox.net.PushBoxApi
 import cn.iamplus.pushbox.peer.DirectTransfer
@@ -95,13 +104,8 @@ internal class DeviceChatViewModel(private val app: App, private val peerId: Str
         viewModelScope.launch {
             app.deviceMessages.collect { frame ->
                 if (frame.fromDevice != peerId && frame.toDevice != peerId) return@collect
-                _messages.update { list ->
-                    if (list.any { it.msgId == frame.msgId }) {
-                        list.map { if (it.msgId == frame.msgId) frame else it }
-                    } else {
-                        (list + frame).sortedBy { it.seq }
-                    }
-                }
+                merge(frame)
+                recordPreview(frame)
             }
         }
         viewModelScope.launch {
@@ -134,8 +138,18 @@ internal class DeviceChatViewModel(private val app: App, private val peerId: Str
             runCatching { app.api(identity).deviceMessages(identity, peerId, 0, 200) }
                 .onSuccess { page ->
                     _messages.value = page.messages.sortedBy { it.seq }
+                    page.messages.maxByOrNull { it.seq }?.let { recordPreview(it) }
                     runCatching { app.api(identity).listDevices(identity) }
-                        .onSuccess { list -> _peer.value = list.firstOrNull { it.deviceId == peerId } }
+                        .onSuccess { list ->
+                            val info = list.firstOrNull { it.deviceId == peerId }
+                            _peer.value = info
+                            if (info != null) {
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    app.dao.updateDeviceConversationProfile(peerId,
+                                        info.name.ifBlank { peerId }, info.platform)
+                                }
+                            }
+                        }
                 }
                 .onFailure { _error.value = it.message }
             _loading.value = false
@@ -199,6 +213,17 @@ internal class DeviceChatViewModel(private val app: App, private val peerId: Str
             } else {
                 (list + frame).sortedBy { it.seq }
             }
+        }
+        recordPreview(frame)
+    }
+
+    private fun recordPreview(frame: DeviceMessageFrame) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val own = app.identity.load()?.deviceId ?: return@launch
+            val peer = if (frame.fromDevice == own) frame.toDevice else frame.fromDevice
+            if (peer.isBlank() || peer == own) return@launch
+            app.dao.touchDeviceConversation(peer,
+                deviceMessagePreview(frame.isFile, frame.text, frame.fileName), frame.createdAt)
         }
     }
 
@@ -265,6 +290,8 @@ internal fun DeviceChatDetail(identity: Identity, peer: DevicePeer, onBack: () -
     val transfers by app.peerTransfer.transfers.collectAsState()
     val received by app.peerTransfer.received.collectAsState()
     val online = presence[peer.deviceId] ?: peerState?.online ?: false
+    val displayName = peerState?.name?.takeIf { it.isNotBlank() }
+        ?: peer.name.ifBlank { peer.deviceId }
 
     var draft by remember { mutableStateOf("") }
     val context = LocalContext.current
@@ -290,7 +317,7 @@ internal fun DeviceChatDetail(identity: Identity, peer: DevicePeer, onBack: () -
                     CircleShape))
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text(peer.name.ifBlank { peer.deviceId },
+                    Text(displayName,
                         style = MaterialTheme.typography.titleLarge, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                     Text(stringResource(if (online) R.string.device_online else R.string.device_offline),
@@ -305,19 +332,29 @@ internal fun DeviceChatDetail(identity: Identity, peer: DevicePeer, onBack: () -
             }
         })
     }, bottomBar = {
-        Column(Modifier.background(MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))) {
             Text(stringResource(R.string.device_chat_direct_only),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+                verticalAlignment = Alignment.Bottom) {
                 IconButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !sending) {
                     Icon(Icons.Filled.AttachFile,
                         contentDescription = stringResource(R.string.device_chat_attach))
                 }
                 OutlinedTextField(value = draft, onValueChange = { draft = it },
                     modifier = Modifier.weight(1f), maxLines = 4,
+                    shape = RoundedCornerShape(20.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = {
+                        val text = draft
+                        if (text.isNotBlank() && !sending) {
+                            draft = ""
+                            vm.sendText(text)
+                        }
+                    }),
                     placeholder = { Text(stringResource(R.string.device_chat_placeholder)) })
                 IconButton(enabled = draft.isNotBlank() && !sending, onClick = {
                     val text = draft

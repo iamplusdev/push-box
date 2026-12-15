@@ -230,7 +230,12 @@
     <string name="device_last_seen">最近在线</string>
     <string name="device_online">在线</string>
     <string name="device_offline">离线</string>
-    <string name="device_chat">聊天</string>
+    <string name="device_chat">发消息</string>
+    <string name="device_chat_badge">设备</string>
+    <string name="device_chat_subtitle">设备直连对话</string>
+    <string name="device_chat_remove_title">移除会话</string>
+    <string name="device_chat_remove_action">移除会话</string>
+    <string name="device_chat_remove_body">只会从消息列表移除「%1$s」的会话入口，不会删除聊天记录。</string>
     <string name="device_chat_title">设备消息</string>
     <string name="device_chat_placeholder">发消息…</string>
     <string name="device_chat_send">发送</string>

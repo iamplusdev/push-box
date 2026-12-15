@@ -43,8 +43,8 @@ class PushService : Service() {
         }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, app.notifier.serviceNotification(false), type)
         engine = SyncEngine(app.dao, app.identity, app.notifier, app.endpoints,
-            onPresence = app::onPeerPresence,
-            onDeviceMessage = app::onDeviceMessage) { identity ->
+            onPresenceFrame = app::onPeerPresence,
+            onDeviceMessageFrame = app::onDeviceMessage) { identity ->
             app.api(identity)
         }
         // 把连接状态镜像到 App 单例，UI 顶栏才能显示真实的"已连接/连接中/未连接"

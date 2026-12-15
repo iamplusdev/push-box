@@ -32,6 +32,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -190,10 +191,30 @@ import cn.iamplus.pushbox.ui.PushBoxTheme
 import cn.iamplus.pushbox.App
 import cn.iamplus.pushbox.R
 
+private sealed interface MessageListEntry {
+    val key: String
+    val sortTime: Long
+    val pinned: Boolean
+
+    data class Channel(val row: ConversationRow) : MessageListEntry {
+        override val key get() = "c:${row.channelNo}:${row.senderId}"
+        override val sortTime get() = row.lastMsgAt
+        override val pinned get() = row.pinned
+    }
+
+    data class Device(val row: cn.iamplus.pushbox.data.DeviceConversationRow) : MessageListEntry {
+        override val key get() = "d:${row.peerId}"
+        override val sortTime get() = row.lastMsgAt
+        override val pinned get() = false
+    }
+}
+
 @Composable
 internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow>?,
     modifier: Modifier, onOpen: (ConversationRow, String?) -> Unit,
-    onNavigateToChannels: (() -> Unit)? = null) {
+    onNavigateToChannels: (() -> Unit)? = null,
+    deviceConversations: List<cn.iamplus.pushbox.data.DeviceConversationRow>? = null,
+    onOpenDevice: (cn.iamplus.pushbox.data.DeviceConversationRow) -> Unit = {}) {
     val app = App.get(LocalContext.current)
     val vm: MessagesViewModel = viewModel(factory = MessagesViewModel.factory(app))
     val clearError by vm.clearError.collectAsState()
@@ -207,6 +228,7 @@ internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow
     var renameFor by remember { mutableStateOf<ConversationRow?>(null) }
     // §7.4 本地"设头像"：记住当前要设头像的会话，SAF 回来后把选中的图落到 filesDir 并写库。
     var avatarFor by remember { mutableStateOf<ConversationRow?>(null) }
+    var removeDeviceFor by remember { mutableStateOf<cn.iamplus.pushbox.data.DeviceConversationRow?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()) { uri ->
         val row = avatarFor
@@ -216,10 +238,17 @@ internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow
         }
     }
 
+    val entries = remember(conversations, deviceConversations) {
+        buildList {
+            conversations.orEmpty().forEach { add(MessageListEntry.Channel(it)) }
+            deviceConversations.orEmpty().forEach { add(MessageListEntry.Device(it)) }
+        }.sortedWith(compareByDescending<MessageListEntry> { it.pinned }.thenByDescending { it.sortTime })
+    }
+
     Column(modifier.fillMaxWidth()) {
-        if (conversations == null) {
+        if (conversations == null && deviceConversations == null) {
             LoadingState()
-        } else if (conversations.isEmpty()) {
+        } else if (entries.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Default.Hub,
                     stringResource(R.string.empty_conversations),
@@ -233,9 +262,15 @@ internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow
             // §9.1 列表：整页铺白，行间一条 #DEDEDE 分割线，且分割线起于文本起点（缩过头像那一格）
             val pbc = LocalPushBoxColors.current
             LazyColumn(Modifier.fillMaxWidth().background(pbc.rowBackground)) {
-                items(conversations, key = { "${it.channelNo}:${it.senderId}" }) { row ->
-                    ConversationRowView(row, onOpen = { onOpen(row, null) },
-                        onLong = { menuFor = row })
+                items(entries, key = { it.key }) { entry ->
+                    when (entry) {
+                        is MessageListEntry.Channel -> ConversationRowView(entry.row,
+                            onOpen = { onOpen(entry.row, null) },
+                            onLong = { menuFor = entry.row })
+                        is MessageListEntry.Device -> DeviceConversationRowView(entry.row,
+                            onOpen = { onOpenDevice(entry.row) },
+                            onLong = { removeDeviceFor = entry.row })
+                    }
                     HorizontalDivider(Modifier.padding(start = 66.dp),
                         thickness = 0.5.dp, color = pbc.divider)
                 }
@@ -269,6 +304,73 @@ internal fun MessagesTab(identity: Identity, conversations: List<ConversationRow
         RenameDialog(renameRow, onDismiss = { renameFor = null }, onSave = { name ->
             vm.rename(renameRow, name)
         })
+    }
+    removeDeviceFor?.let { row ->
+        AlertDialog(
+            onDismissRequest = { removeDeviceFor = null },
+            title = { Text(stringResource(R.string.device_chat_remove_title)) },
+            text = {
+                Text(stringResource(R.string.device_chat_remove_body,
+                    row.name.ifBlank { row.peerId }))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.removeDeviceConversation(row.peerId)
+                    removeDeviceFor = null
+                }) { Text(stringResource(R.string.device_chat_remove_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeDeviceFor = null }) {
+                    Text(stringResource(R.string.confirm_cancel))
+                }
+            })
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun DeviceConversationRowView(
+    row: cn.iamplus.pushbox.data.DeviceConversationRow,
+    onOpen: () -> Unit, onLong: () -> Unit,
+) {
+    val app = App.get(LocalContext.current)
+    val summaryLines by app.summaryLines.collectAsState()
+    val displayName = row.name.ifBlank { row.peerId }
+    Row(
+        Modifier.fillMaxWidth()
+            .combinedClickable(onClick = onOpen, onLongClick = onLong)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(displayName, null, row.peerId)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.device_chat_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            Text(row.lastPreview.ifBlank { stringResource(R.string.device_chat_subtitle) },
+                style = MaterialTheme.typography.bodyMedium, maxLines = summaryLines,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Column(horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (row.lastMsgAt > 0) {
+                Text(listTimeLabel(row.lastMsgAt), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        IconButton(onClick = onLong, modifier = Modifier.size(36.dp).padding(start = 4.dp)) {
+            Icon(Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.device_chat_remove_action),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp))
+        }
     }
 }
 
